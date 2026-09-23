@@ -39,10 +39,21 @@ FILES = {
 }
 
 
-def make_zip() -> bytes:
+# R3 runs a loop, A -> M -> X -> Y -> M -> B: M is served on the way into the loop and again on the way out
+LOOP_FILES = {
+    **FILES,
+    "routes.txt": FILES["routes.txt"] + "R3,3,LOOP,3,0000ff,ffffff\n",
+    "stops.txt": FILES["stops.txt"] + "X,104,Loop St / East,,40.7500,-111.8700,,\nY,105,Loop St / West,,40.7550,-111.8700,,\n",
+    "trips.txt": FILES["trips.txt"] + "R3,WK,T5,Loop,0,,S1\n",
+    "stop_times.txt": FILES["stop_times.txt"] + "".join(
+        f"T5, 9:{2 * k:02d}:00, 9:{2 * k:02d}:00,{s},{k + 1},0\n" for k, s in enumerate("AMXYMB")),
+}
+
+
+def make_zip(files=FILES) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        for name, content in FILES.items():
+        for name, content in files.items():
             zf.writestr(name, content)
     return buf.getvalue()
 
@@ -57,6 +68,14 @@ def conn(tmp_path):
     c = db.connect(str(tmp_path / "t.db"))
     db.init(c)
     assert gtfs_static.import_zip(c, make_zip())
+    return c
+
+
+@pytest.fixture
+def loop_conn(tmp_path):
+    c = db.connect(str(tmp_path / "t.db"))
+    db.init(c)
+    assert gtfs_static.import_zip(c, make_zip(LOOP_FILES))
     return c
 
 
@@ -232,6 +251,21 @@ def test_route_stops_merge_patterns(conn):
     ).fetchall()
     # T2/T4 run A->B, T1 also stops at M in between
     assert [tuple(r) for r in rows] == [("A", 3), ("M", 1), ("B", 3)]
+
+
+def test_route_stops_place_a_loop_before_the_stops_after_it(loop_conn):
+    rows = loop_conn.execute("SELECT station_id FROM route_stops WHERE route_id = 'R3' ORDER BY seq").fetchall()
+    # B follows the loop (X, Y), not M's first visit
+    assert [r[0] for r in rows] == ["A", "M", "X", "Y", "B"]
+
+
+def test_stale_derived_tables_are_rebuilt(conn):
+    assert not gtfs_static.derive_if_stale(conn)
+    conn.execute("DELETE FROM route_stops")
+    db.set_meta(conn, "derive_version", "1")
+    assert gtfs_static.derive_if_stale(conn)
+    assert conn.execute("SELECT COUNT(*) FROM route_stops").fetchone()[0] > 0
+    assert db.get_meta(conn, "derive_version") == str(gtfs_static.DERIVE_VERSION)
 
 
 def test_observed_window_keeps_all_visits(conn):

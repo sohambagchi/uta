@@ -482,10 +482,10 @@ def route_day(ins: Insights, sc: Scope, route_id: str, direction_id: int, at: st
     trips_obs = set()
     runs = defaultdict(dict)              # (day, trip) -> {i: (arr, delay, dwell, sched_dwell)}
     marey_day = sc.d1
-    marey = defaultdict(list)             # trip key -> [(i, arr, sched, delay, vehicle)]
+    marey = defaultdict(list)             # trip key -> [(i, arr, sched, delay, vehicle, seq)]
     if rk:
-        for day, trip, stop, arr, delay, dw, sdw, lead, veh in conn.execute(
-                f"""SELECT day, trip, stop, arr, delay, dwell, sched_dwell, lead_s, vehicle FROM visits_all
+        for day, trip, stop, seq, arr, delay, dw, sdw, lead, veh in conn.execute(
+                f"""SELECT day, trip, stop, seq, arr, delay, dwell, sched_dwell, lead_s, vehicle FROM visits_all
                     WHERE route = ? AND day BETWEEN ? AND ?""", (rk[0], sc.d0, sc.d1)):
             if trip_dir.get(trip) != direction_id or day not in sc.days and day != marey_day:
                 continue
@@ -495,7 +495,7 @@ def route_day(ins: Insights, sc: Scope, route_id: str, direction_id: int, at: st
             obs = lead is not None and OBS_LEAD_MIN <= lead <= OBS_LEAD_MAX
             if day == marey_day:
                 marey[trip].append((i, arr if obs else None, arr - delay if delay is not None and arr is not None else None,
-                                    delay if obs else None, veh))
+                                    delay if obs else None, veh, seq))
             if day not in sc.days or not obs or delay is None or not sc.h0 <= arr // 3600 < sc.h1:
                 continue
             per_station[i].append(delay)
@@ -552,7 +552,7 @@ def route_day(ins: Insights, sc: Scope, route_id: str, direction_id: int, at: st
     observed_ids = set()
     m_trips = []
     for trip, pts in marey.items():
-        pts.sort(key=lambda p: p[0])
+        pts.sort(key=lambda p: p[5])   # visit order: a loop revisits a station row
         tid = trip_ids.get(trip)
         observed_ids.add(tid)
         veh = next((ref.vehicle_by_key.get(p[4]) for p in pts if p[4]), None)

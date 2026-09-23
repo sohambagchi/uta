@@ -137,6 +137,9 @@ def _service_dates(zf: zipfile.ZipFile):
 # Stops with the same normalized name this close together are one station
 # (bays of a hub, both sides of a street).
 STATION_RADIUS_M = 250
+# Bump when derive() changes its output: the collector re-derives a database built by an older one.
+# 2: loop stations placed before the stops after the loop
+DERIVE_VERSION = 2
 _ABBR = {"west": "w", "east": "e", "north": "n", "south": "s", "street": "st",
          "avenue": "ave", "boulevard": "blvd", "road": "rd", "drive": "dr"}
 
@@ -172,6 +175,18 @@ def derive(conn: sqlite3.Connection) -> None:
         "GROUP BY st.stop_id, t.route_id, t.direction_id"
     )
     _derive_route_stops(conn)
+    db.set_meta(conn, "derive_version", str(DERIVE_VERSION))
+
+
+def derive_if_stale(conn: sqlite3.Connection) -> bool:
+    """Re-derive a database whose derived tables were built by an older derive()."""
+    if int(db.get_meta(conn, "derive_version") or 1) >= DERIVE_VERSION \
+            or not conn.execute("SELECT 1 FROM stops LIMIT 1").fetchone():
+        return False
+    log.info("re-deriving stations and route orders (derive v%d)", DERIVE_VERSION)
+    with conn:
+        derive(conn)
+    return True
 
 
 def _derive_stations(conn: sqlite3.Connection) -> None:
@@ -225,7 +240,9 @@ def _derive_route_stops(conn: sqlite3.Connection) -> None:
 
     Patterns are merged most-frequent first; a station missing from the list so
     far is inserted right after the nearest station that precedes it in its own
-    pattern. A station visited twice (loops) keeps its first position.
+    pattern. A station visited twice (loops) keeps its first position, and its
+    repeat visit is skipped when placing the stations after it: the stop after a
+    loop follows the loop, not the loop's entry.
     """
     patterns: dict = defaultdict(Counter)   # (route, dir) -> Counter(pattern tuple)
     stop_ids: dict = defaultdict(set)       # (route, dir, station) -> stop_ids
@@ -253,10 +270,11 @@ def _derive_route_stops(conn: sqlite3.Connection) -> None:
         for pattern, n in counter.most_common():
             for station in set(pattern):
                 n_trips[station] += n
-            for k, station in enumerate(pattern):
+            firsts = list(dict.fromkeys(pattern))   # repeat visits dropped
+            for k, station in enumerate(firsts):
                 if station in order:
                     continue
-                prev = next((p for p in reversed(pattern[:k]) if p in order), None)
+                prev = next((p for p in reversed(firsts[:k]) if p in order), None)
                 order.insert(order.index(prev) + 1 if prev is not None else 0, station)
         for i, station in enumerate(order):
             out.append((route_id, direction, i, station,

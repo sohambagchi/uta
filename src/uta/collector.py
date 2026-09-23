@@ -416,6 +416,7 @@ def run(db_path: str | None = None, interval: float = POLL_INTERVAL_S, static_ch
         store_positions: bool = True, stop_flag=None) -> None:
     conn = db.connect(db_path)
     db.init(conn)
+    gtfs_static.derive_if_stale(conn)
     lookup = StaticLookup(conn)
     state = PollState(tracker=Tracker.load(conn), history=History(conn))
     last_static = 0.0

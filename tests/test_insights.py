@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from uta import insights
 from uta.server import create_app
 
-from test_pipeline import Feeder, at, conn, live_dir, trip_update_feed  # noqa: F401 (fixtures)
+from test_pipeline import Feeder, at, conn, live_dir, loop_conn, trip_update_feed  # noqa: F401 (fixtures)
 
 
 def ride_t1(conn, late_b=200):
@@ -60,6 +60,22 @@ def test_route_marey_and_accumulation(conn, tmp_path):
     assert [t["trip_id"] for t in r["marey"]["sched_only"]] == ["T2"]
     assert r["runtime"]["trips"][0]["obs"] == at(8, 10) + 200 - at(8, 0, 30)
     assert client(tmp_path).get("/api/insights/route/nope/0").status_code == 404
+
+
+def test_route_marey_follows_a_loop_in_visit_order(loop_conn, tmp_path):
+    # T5 observed at each of its six stops (A M X Y M B), 10 s before arrival
+    ingest = Feeder(loop_conn)
+    arr = [at(9, 2 * k) for k in range(6)]
+    for k in range(6):
+        ingest(trip_update_feed(arr[k] - 10, {"T5": [(j + 1, arr[j], arr[j]) for j in range(k, 6)]}))
+    ingest.flush(at(10))
+    r = client(tmp_path).get("/api/insights/route/R3/0").json()
+    assert [s["station_id"] for s in r["stations"]] == ["A", "M", "X", "Y", "B"]
+    [m] = r["marey"]["trips"]
+    # M's row is visited twice; time only moves forward
+    assert [p[0] for p in m["obs"]] == [0, 1, 2, 3, 1, 4]
+    assert [p[1] for p in m["obs"]] == [a - r["marey"]["origin"] for a in arr]
+    assert [p[0] for p in m["sched"]] == [0, 1, 2, 3, 1, 4]
 
 
 def test_station_trip_vehicle_and_search(conn, tmp_path):
