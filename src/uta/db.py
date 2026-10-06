@@ -43,7 +43,7 @@ LIVE_MAX_AGE_S = 180
 # Pre-migration backups kept (zstd-compressed) next to the database.
 KEEP_BACKUPS = 3
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 EPOCH = date(1970, 1, 1)
 
 SCHEMA = """
@@ -145,7 +145,7 @@ CREATE TABLE IF NOT EXISTS shapes (
     PRIMARY KEY (shape_id, seq)
 ) WITHOUT ROWID;
 
--- ---------- realtime history (schema v3) ----------
+-- ---------- realtime history (schema v3, re-clustered in v4) ----------
 -- Small integer keys for ids repeated in every history row.
 CREATE TABLE IF NOT EXISTS stop_keys    (key INTEGER PRIMARY KEY, stop_id TEXT);
 CREATE TABLE IF NOT EXISTS route_keys   (key INTEGER PRIMARY KEY, route_id TEXT);
@@ -180,8 +180,13 @@ CREATE TABLE IF NOT EXISTS days (
 -- One row per trip-stop visit, written once it has left the feed (FINAL_AFTER_S).
 -- The stored time is the last prediction seen, so it is the observed time only when
 -- lead_s is inside the observed window (see OBSERVED); visits outside it are kept too.
--- Clustered for the segment query (route, stop, day); visits_at serves "what passed
--- this stop between t0 and t1". stop_events (view) rebuilds the v2 columns.
+-- Clustered on day first (v4): a merge then appends to the end of the table instead of
+-- entering all ~6,655 (route, stop) groups, which cost ~10x the pages written for the same
+-- batch (measured in docs/analysis-artifacts/2026-10-02-1644-migration-plan-at-12-days.md).
+-- route and stop follow, so the segment query is still a key search. visits_at serves "what
+-- passed this stop between t0 and t1". stop_events (view) rebuilds the v2 columns.
+-- The column order is v3's on purpose: visits_all and analytics select * from both this and
+-- visits_new positionally, so only the key order changed.
 CREATE TABLE IF NOT EXISTS visits (
     route       INTEGER NOT NULL,   -- route_keys
     stop        INTEGER NOT NULL,   -- stop_keys
@@ -196,9 +201,9 @@ CREATE TABLE IF NOT EXISTS visits (
     lead_s      INTEGER,            -- observed arrival - last sighting
     span        INTEGER,            -- last - first sighting
     n_updates   INTEGER,
-    PRIMARY KEY (route, stop, day, trip, seq)
+    PRIMARY KEY (day, route, stop, trip, seq)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS visits_at ON visits(stop, day, arr);
+CREATE INDEX IF NOT EXISTS visits_at ON visits(day, stop, arr);
 
 -- Per trip and day: visits written and how many are observed. Feeds day_stats.
 CREATE TABLE IF NOT EXISTS trip_days (
@@ -479,6 +484,9 @@ def init(conn: sqlite3.Connection, allow_migrate: bool = True) -> None:
     if rewritten:
         log.warning("reclaiming space after migration (VACUUM)")
         conn.execute("VACUUM")
+        # A rewrite plus VACUUM leaves a WAL the size of the database; TRUNCATE hands that
+        # space back now rather than leaving the collector running on top of it.
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -514,6 +522,12 @@ def migrate(conn: sqlite3.Connection) -> bool:
             if _is_table(conn, "stop_events"):
                 from . import history
                 history.migrate_v2(conn)
+                rewritten = True
+        if version < 4:
+            # SCHEMA above only creates the day-leading visits for a new database (IF NOT
+            # EXISTS), so an existing one is re-clustered here.
+            from . import history
+            if history.recluster_v3(conn):
                 rewritten = True
         set_meta(conn, "schema_version", str(SCHEMA_VERSION))
         conn.commit()

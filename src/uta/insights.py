@@ -141,7 +141,7 @@ class DayFacts:
 def read_day(conn: sqlite3.Connection, day: int) -> DayFacts:
     origin = conn.execute("SELECT origin FROM days WHERE day = ?", (day,)).fetchone()
     f = DayFacts(day, origin[0] if origin else service_day_origin(day_date(day)))
-    # TODO(perf): visits has no index on day, so this scans the table; fine while history is weeks.
+    # A key search since v4 (visits is clustered on day): one contiguous run per day.
     for route, stop, trip, arr, delay, dwell, lead in conn.execute(
             "SELECT route, stop, trip, arr, delay, dwell, lead_s FROM visits_all WHERE day = ?", (day,)):
         f.recorded[route] += 1

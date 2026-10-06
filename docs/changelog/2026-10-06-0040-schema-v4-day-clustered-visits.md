@@ -1,0 +1,33 @@
+# Schema v4: visits clustered on day
+
+Decision and measurements: [2026-10-06-0040-visits-clustered-on-day](../adr/2026-10-06-0040-visits-clustered-on-day.md),
+[2026-10-02-1644-migration-plan-at-12-days](../analysis-artifacts/2026-10-02-1644-migration-plan-at-12-days.md).
+
+- `visits` keyed `(day, route, stop, trip, seq)` and `visits_at` rebuilt as `(day, stop, arr)`; same columns in the same order, so nothing that reads the table positionally changed. `merge_staged` orders by `day` first.
+- `history.recluster_v3` migrates an existing database from `db.migrate`: rewrite in key order, verify row for row (`EXCEPT` both ways + a count) and raise `MigrationError` on any mismatch, then swap the table in. The views that select from `visits` are dropped first, because `ALTER TABLE … RENAME` validates every view; `db.init`'s `POST_SCHEMA` recreates them.
+- `db.init` checkpoints `TRUNCATE` after a migration VACUUM, which otherwise leaves a WAL as large as the database (294 MB on the rehearsal).
+- Measured on the live database at 15 days: one identical 13,993-row merge writes **10.3 MB of WAL in 0.13 s**, against 105.9 MB in 0.49 s before. Raw day read 67.6 ms, down from ~196 ms.
+- Removed the `visits(day)` index from the Phase 2 plan; with `day` leading it is redundant.
+
+## Deploying it
+
+The migration runs inside the collector's `db.init` at startup, so the only window is the
+restart — measured **23.3 s** end to end on a restored copy (backup, rewrite, VACUUM,
+checkpoint), about three missed polls. Do it in the overnight gap when no trips are running.
+
+1. Copy `data/uta.db.offsite-*.bak.zst` offsite (a consistent online backup, safe to take while collecting).
+2. `systemctl --user stop uta-collector` is not needed separately — `deploy/install-collector.sh` builds first and restarts once, so the nix build is outside the window.
+3. Stop `uta serve` first: it keeps a connection per worker thread, and VACUUM would rather not contend with them.
+4. `deploy/install-collector.sh`, then watch `journalctl --user -u uta-collector -f` for `re-clustered N visits on day`. Exit code 2 means the schema guard tripped and systemd will not retry.
+5. Check `schema_version` is 4, the visit count is unchanged, and the next merge's WAL is ~10 MB rather than ~195 MB.
+6. Start `serve` on the new build.
+
+## Rolling back
+
+- **Code:** tag `pre-schema-v4` (2.0.3, what was running before this). The build that was running
+  is pinned as a GC root at `~/.local/state/uta/collector-pre-v4`, so rollback needs no rebuild:
+  point the unit's `ExecStart` at it and restart.
+- **Data:** v4 cannot be read by v3 code (`db.init` refuses a database newer than the code), so a
+  code rollback needs the database rolled back with it. `db.init` writes
+  `data/uta.db.pre-v4-*.bak.zst` before migrating; restore it with `db.restore_backup`. Everything
+  collected after the migration is lost in that case, so roll back promptly or not at all.

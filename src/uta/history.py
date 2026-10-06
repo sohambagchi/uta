@@ -78,7 +78,7 @@ def is_observed(lead_s: int | None) -> bool:
 
 UPSERT_VISIT = """
 INSERT INTO visits VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
-ON CONFLICT (route, stop, day, trip, seq) DO UPDATE SET
+ON CONFLICT (day, route, stop, trip, seq) DO UPDATE SET
     vehicle     = COALESCE(excluded.vehicle, vehicle),
     span        = (excluded.arr - excluded.lead_s)
                   - MIN(arr - lead_s - span, excluded.arr - excluded.lead_s - excluded.span),
@@ -144,9 +144,13 @@ class History:
                               [self.encode_visit(v) for v in visits])
 
     def merge_staged(self) -> int:
-        """Move visits_new into visits in key order, then refresh day_stats."""
+        """Move visits_new into visits in key order, then refresh day_stats.
+
+        Key order is the v4 one (day first), so a batch lands as an append at the end of
+        the table; inserting the same batch in v3's route order touched ~10x the pages.
+        """
         rows = self.conn.execute(
-            "SELECT * FROM visits_new ORDER BY route, stop, day, trip, seq, rowid").fetchall()
+            "SELECT * FROM visits_new ORDER BY day, route, stop, trip, seq, rowid").fetchall()
         self.upsert_rows(rows)
         self.conn.execute("DELETE FROM visits_new")
         self.refresh_day_stats()
@@ -276,3 +280,64 @@ def migrate_v2(conn: sqlite3.Connection) -> None:
         conn.execute("DROP TABLE vehicle_positions")
         log.info("migrated %d GPS pings", m)
     conn.execute("DROP TABLE stop_events_v2")
+
+
+# ---------------------------------------------------------------- v3 -> v4
+
+# v4's visits: v3's columns in v3's order, keyed day first. Frozen here on purpose -- a
+# migration describes the shape at its own version, not whatever db.SCHEMA grows into.
+VISITS_V4 = """
+CREATE TABLE visits_v4 (
+    route       INTEGER NOT NULL,
+    stop        INTEGER NOT NULL,
+    day         INTEGER NOT NULL,
+    trip        INTEGER NOT NULL,
+    seq         INTEGER NOT NULL,
+    vehicle     INTEGER,
+    arr         INTEGER,
+    dwell       INTEGER,
+    delay       INTEGER,
+    sched_dwell INTEGER,
+    lead_s      INTEGER,
+    span        INTEGER,
+    n_updates   INTEGER,
+    PRIMARY KEY (day, route, stop, trip, seq)
+) WITHOUT ROWID;
+"""
+VISITS_COLS = ("route, stop, day, trip, seq, vehicle, arr, dwell, delay, "
+               "sched_dwell, lead_s, span, n_updates")
+
+
+def pk_columns(conn: sqlite3.Connection, table: str) -> list[str]:
+    """Primary-key columns of table, in key order."""
+    return [r[1] for r in sorted((r for r in conn.execute(f"PRAGMA table_info({table})") if r[5]),
+                                 key=lambda r: r[5])]
+
+
+def recluster_v3(conn: sqlite3.Connection) -> bool:
+    """Rewrite visits with day as the first key column, verify it row for row, then swap it in.
+
+    Returns False when the table is already day-leading (a database created at v4). The caller
+    runs this inside a transaction and rolls back on any error; db.init's POST_SCHEMA recreates
+    the views dropped here, and db.init VACUUMs to reclaim the old table's pages.
+    """
+    if pk_columns(conn, "visits")[:1] == ["day"]:
+        return False
+    n = conn.execute("SELECT COUNT(*) FROM visits").fetchone()[0]
+    conn.execute(VISITS_V4)
+    conn.execute(f"INSERT INTO visits_v4 SELECT {VISITS_COLS} FROM visits "
+                 "ORDER BY day, route, stop, trip, seq")
+    if conn.execute("SELECT COUNT(*) FROM visits_v4").fetchone()[0] != n:
+        raise MigrationError("re-clustered visits has a different row count")
+    for a, b in (("visits", "visits_v4"), ("visits_v4", "visits")):
+        diff = conn.execute(f"SELECT COUNT(*) FROM (SELECT * FROM {a} EXCEPT SELECT * FROM {b})").fetchone()[0]
+        if diff:
+            raise MigrationError(f"{diff} rows of {a} are not reproduced by {b}")
+    # ALTER TABLE ... RENAME validates every view, so the ones selecting from visits go first.
+    for view in ("observed_stop_events", "stop_events", "visits_all"):
+        conn.execute(f"DROP VIEW IF EXISTS {view}")
+    conn.execute("DROP TABLE visits")            # takes the old visits_at index with it
+    conn.execute("ALTER TABLE visits_v4 RENAME TO visits")
+    conn.execute("CREATE INDEX visits_at ON visits(day, stop, arr)")
+    log.info("re-clustered %d visits on day", n)
+    return True

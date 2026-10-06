@@ -257,7 +257,7 @@ def observed_samples(conn, route_id, from_ids, to_ids, date_from=None, date_to=N
         day_params.append((date.fromisoformat(date_to) - EPOCH).days)
     params: list = []
 
-    # Each side is a range scan on the visits primary key (route, stop, day, ...), plus a
+    # Each side is a search on the visits primary key (day, route, stop, ...), plus a
     # scan of the small staging table (visits_new: visits since the last merge, <= 6 h).
     def side(keys):
         where = f"route = ? AND stop IN ({_in(keys)}){days}"

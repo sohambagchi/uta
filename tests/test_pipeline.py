@@ -373,6 +373,55 @@ def test_migration_from_v1(tmp_path):
     assert db.get_meta(c, "schema_version") == str(db.SCHEMA_VERSION)
 
 
+# visits as a v3 collector left it: the same columns, keyed route first.
+V3_VISITS = """
+CREATE TABLE visits (
+    route INTEGER NOT NULL, stop INTEGER NOT NULL, day INTEGER NOT NULL,
+    trip INTEGER NOT NULL, seq INTEGER NOT NULL, vehicle INTEGER,
+    arr INTEGER, dwell INTEGER, delay INTEGER, sched_dwell INTEGER,
+    lead_s INTEGER, span INTEGER, n_updates INTEGER,
+    PRIMARY KEY (route, stop, day, trip, seq)
+) WITHOUT ROWID;
+CREATE INDEX visits_at ON visits(stop, day, arr);
+"""
+
+
+def test_migration_from_v3_reclusters_visits_on_day(tmp_path):
+    path = tmp_path / "t.db"
+    c = db.connect(str(path))
+    db.init(c)
+    assert gtfs_static.import_zip(c, make_zip())
+    ingest = Feeder(c)
+    ingest(trip_update_feed(at(7, 58), {"T1": [(1, at(8, 1), at(8, 1, 30)), (3, at(8, 12), at(8, 12))]}))
+    ingest(trip_update_feed(at(8, 1, 20), {"T3": [(1, at(8, 31), at(8, 31))]}))
+    ingest.flush(at(9))
+    before = sorted(map(tuple, c.execute("SELECT * FROM visits")))
+    assert len(before) == 3
+
+    with c:      # put the table back in the v3 layout
+        for view in ("observed_stop_events", "stop_events", "visits_all"):
+            c.execute(f"DROP VIEW IF EXISTS {view}")
+        c.execute("ALTER TABLE visits RENAME TO visits_kept")
+        c.execute("DROP INDEX visits_at")        # a renamed table keeps its indexes
+        c.executescript(V3_VISITS)
+        c.execute("INSERT INTO visits SELECT * FROM visits_kept")
+        c.execute("DROP TABLE visits_kept")
+        db.set_meta(c, "schema_version", "3")
+    assert history.pk_columns(c, "visits")[0] == "route"
+
+    db.init(c)   # the collector's path
+
+    assert db.get_meta(c, "schema_version") == str(db.SCHEMA_VERSION)
+    assert history.pk_columns(c, "visits") == ["day", "route", "stop", "trip", "seq"]
+    assert [r[2] for r in c.execute("PRAGMA index_info(visits_at)")] == ["day", "stop", "arr"]
+    assert sorted(map(tuple, c.execute("SELECT * FROM visits"))) == before
+    # the views POST_SCHEMA recreates still resolve, and a backup was taken first
+    assert c.execute("SELECT COUNT(*) FROM stop_events").fetchone()[0] == len(before)
+    assert list(tmp_path.glob("t.db.pre-v4-*.bak.zst"))
+    # already day-leading: nothing is rewritten a second time
+    assert history.recluster_v3(c) is False
+
+
 def test_poll_skips_repeated_snapshots_and_samples_gps(conn, monkeypatch):
     feeds = {}
     monkeypatch.setattr(collector, "fetch_feed", lambda url: feeds[url])
@@ -521,8 +570,11 @@ def test_migration_from_v2_is_lossless(tmp_path, monkeypatch):
     c.commit()
 
     db.init(c)
-    assert db.get_meta(c, "schema_version") == "3"
-    assert list(tmp_path.glob("v2.db.pre-v3-*.bak.zst"))
+    assert db.get_meta(c, "schema_version") == str(db.SCHEMA_VERSION)
+    assert list(tmp_path.glob(f"v2.db.pre-v{db.SCHEMA_VERSION}-*.bak.zst"))
+    # a v2 database lands straight in the v4 layout: migrate_v2 writes into the day-leading
+    # table SCHEMA created, so there is nothing for recluster_v3 to rewrite
+    assert history.pk_columns(c, "visits") == ["day", "route", "stop", "trip", "seq"]
     got = [tuple(r) for r in c.execute("SELECT * FROM stop_events ORDER BY service_date, trip_id, stop_sequence")]
     assert got == sorted(events, key=lambda e: (e[0], e[1], e[2]))
     assert {p[:8] for p in gps.read(c)} == original_pings
