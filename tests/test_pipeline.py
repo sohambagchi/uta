@@ -418,6 +418,8 @@ def test_migration_from_v3_reclusters_visits_on_day(tmp_path):
     # the views POST_SCHEMA recreates still resolve, and a backup was taken first
     assert c.execute("SELECT COUNT(*) FROM stop_events").fetchone()[0] == len(before)
     assert list(tmp_path.glob("t.db.pre-v4-*.bak.zst"))
+    # the rewrite dropped the table's stats with it, so the migration re-ANALYZEs
+    assert c.execute("SELECT COUNT(*) FROM sqlite_stat1 WHERE tbl = 'visits'").fetchone()[0] > 0
     # already day-leading: nothing is rewritten a second time
     assert history.recluster_v3(c) is False
 

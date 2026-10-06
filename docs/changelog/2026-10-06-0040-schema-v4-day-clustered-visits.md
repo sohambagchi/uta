@@ -8,6 +8,25 @@ Decision and measurements: [2026-10-06-0040-visits-clustered-on-day](../adr/2026
 - `db.init` checkpoints `TRUNCATE` after a migration VACUUM, which otherwise leaves a WAL as large as the database (294 MB on the rehearsal).
 - Measured on the live database at 15 days: one identical 13,993-row merge writes **10.3 MB of WAL in 0.13 s**, against 105.9 MB in 0.49 s before. Raw day read 67.6 ms, down from ~196 ms.
 - Removed the `visits(day)` index from the Phase 2 plan; with `day` leading it is redundant.
+- `db.init` runs `ANALYZE` after a rewriting migration. `DROP TABLE` takes the table's `sqlite_stat1` rows with it, and the planner then guesses: on the live database straight after the migration the segment query took 4.9 ms on a covering-index scan of `visits_at`, against 0.2 ms on the key once stats existed. The rehearsal missed this because the rehearsal script ran `ANALYZE` itself.
+
+## Deployed 2026-10-06 02:46
+
+In the overnight gap, with the feed empty (0 vehicles, 0 visits in flight), so no observation
+was mid-flight and the before/after checksums could be compared exactly.
+
+- **36 s between consecutive polls** (02:46:07 → 02:46:43), three polls missed. The migration
+  itself ran 02:46:15.6 → 02:46:40.1: backup, `re-clustered 2728331 visits on day`, VACUUM,
+  ANALYZE, checkpoint.
+- Data identical across the migration: the `visits` checksum (count and sums of `arr`, `delay`,
+  `n_updates`, `vehicle`, `span`, `dwell`, `lead_s`), 8,404 staged rows, `day_stats`,
+  `trip_days`, `days`, `stop_events`, GPS counts, `trip_vehicle` and all four key tables.
+  `integrity_check` and `quick_check` ok.
+- 303.2 MB → 271.0 MB, WAL 114.2 MB → 0.
+- Dashboard latency is unchanged, measured against the pre-migration backup served by the
+  pinned 2.0.3 build: `/api/insights/network` 13.4 s cold and 7.09 s warm on v3, 13.2 s and
+  7.09 s on v4. That cost is the insights pass in Python, not the day read, so re-clustering
+  neither helped nor hurt it — the win is write amplification.
 
 ## Deploying it
 

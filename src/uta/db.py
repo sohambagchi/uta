@@ -484,6 +484,10 @@ def init(conn: sqlite3.Connection, allow_migrate: bool = True) -> None:
     if rewritten:
         log.warning("reclaiming space after migration (VACUUM)")
         conn.execute("VACUUM")
+        # DROP TABLE takes the table's sqlite_stat1 rows with it, and the planner then guesses:
+        # after the v4 migration the segment query measured 4.9 ms on a covering-index scan
+        # instead of 0.2 ms on the key, until this ran.
+        conn.execute("ANALYZE")
         # A rewrite plus VACUUM leaves a WAL the size of the database; TRUNCATE hands that
         # space back now rather than leaving the collector running on top of it.
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
