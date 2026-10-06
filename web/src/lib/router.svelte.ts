@@ -58,3 +58,14 @@ class Router {
 }
 
 export const router = new Router();
+
+/** Link to a route's page. A day-scoped page (a trip, a vehicle, a board) passes its date,
+ *  so the route opens on the same day instead of the scope you happened to carry in. */
+export function routeHref(routeId: string, dir: number | null = 0, date?: string | null): string {
+  return router.href(`routes/${routeId}/${dir ?? 0}`, date ? { from: date, to: date, date: null } : {});
+}
+
+/** Link to a station's page, likewise pinned to the day you came from. */
+export function stationHref(stationId: string, date?: string | null): string {
+  return router.href(`stations/${stationId}`, date ? { from: date, to: date, date: null } : {});
+}

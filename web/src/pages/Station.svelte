@@ -1,7 +1,7 @@
 <script lang="ts">
   import { insights, type Mode, type StationView } from "../lib/api";
   import { app, load } from "../lib/app.svelte";
-  import { router } from "../lib/router.svelte";
+  import { router, routeHref } from "../lib/router.svelte";
   import { clock, dateLabel, dur, pct, MODE_LABEL } from "../lib/format";
   import ScopeBar from "../lib/ui/ScopeBar.svelte";
   import PageTitle from "../lib/ui/PageTitle.svelte";
@@ -174,7 +174,7 @@
                     <td class="mono">{clock(b.sched)}</td>
                     <td class="mono">{clock(b.obs, true)}</td>
                     <td class="r"><DelayCell s={b.delay} /></td>
-                    <td><span class="rn"><RouteBullet short={b.short} color={b.color} mode={b.mode} size={20} /><span>{b.head ?? ""}</span></span></td>
+                    <td><a class="rn" href={routeHref(b.route_id, 0, s.scope.to)}><RouteBullet short={b.short} color={b.color} mode={b.mode} size={20} /><span>{b.head ?? ""}</span></a></td>
                     <td><a class="mono" href={router.href(`trip/${b.trip_id}`, { date: s.scope.to }, false)}>{b.trip_id}</a></td>
                     <td class="r">{dur(b.dwell)}</td>
                   </tr>

@@ -4,29 +4,29 @@
    The older names (--surface, --series-N, …) stay as aliases for the compare components. */
 :root {
   color-scheme: light;
-  --page: #f2f1ec;
-  --panel: #ffffff;
-  --panel-2: #f7f6f2;
-  --sunk: #ebe9e3;
-  --ink: #16171a;
-  --ink-2: #45474d;
-  --muted: #686a70;
-  --faint: #9a9ca1;
-  --grid: #ecebe6;
-  --axis: #c4c1b8;
-  --border: #dcd9d0;
-  --hatch: #d9d6cc;
-  --sign: #111214;
-  --sign-ink: #ffffff;
-  --sign-ink-2: #a9abb0;
+  --page: #f6f0e0;
+  --panel: #fffcf3;
+  --panel-2: #faf4e9;
+  --sunk: #ede7d8;
+  --ink: #1e1a14;
+  --ink-2: #4f4739;
+  --muted: #736c5c;
+  --faint: #a29b8a;
+  --grid: #efe9db;
+  --axis: #c9c0aa;
+  --border: #e0d8c4;
+  --hatch: #ddd4bf;
+  --sign: #181410;
+  --sign-ink: #fffcf2;
+  --sign-ink-2: #b1a999;
   --focus: #0039a6;
-  --sched: #8d8f95;
+  --sched: #968f7f;
   --slot-1: #0039a6;
   --slot-2: #e8561a;
   --slot-3: #00843a;
   --slot-4: #a8309f;
   --early: #2b6cb0;
-  --ontime: #9d9b94;
+  --ontime: #a49b88;
   --late-1: #e0a030;
   --late-2: #d2652a;
   --late-3: #b1331f;
@@ -73,27 +73,27 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #0c0d0f;
-  --panel: #15171a;
-  --panel-2: #1b1e22;
-  --sunk: #25282d;   /* tracks, bands, badges: lifted above the panel */
-  --ink: #ecebe6;
-  --ink-2: #bdbcb5;
-  --muted: #8f8f8a;
-  --faint: #66676a;
-  --grid: #23262a;
-  --axis: #3a3e44;
-  --border: #2a2d32;
-  --hatch: #2e3238;
+  --page: #100e09;
+  --panel: #1a1711;
+  --panel-2: #221e16;
+  --sunk: #2d281e;   /* tracks, bands, badges: lifted above the panel */
+  --ink: #f0e9db;
+  --ink-2: #c2baa9;
+  --muted: #958d7e;
+  --faint: #6c6559;
+  --grid: #29251d;
+  --axis: #423b2f;
+  --border: #302b21;
+  --hatch: #362f25;
   --sign: #000000;
   --focus: #6d9cf0;
-  --sched: #7c7f86;
+  --sched: #847c6e;
   --slot-1: #4b82ea;
   --slot-2: #ff7a3d;
   --slot-3: #2dbb66;
   --slot-4: #d65ccb;
   --early: #5b9be0;
-  --ontime: #77766f;
+  --ontime: #7b7463;
   --late-1: #eab04a;
   --late-2: #ec7f3e;
   --late-3: #dd5540;
@@ -108,7 +108,7 @@
   --line-704: #3cc777;
   --line-720: #9a9a9e;
   --line-750: #d94fd0;
-  --line-ink-720: #111214;
+  --line-ink-720: #181410;
   --shadow-pop: 0 6px 20px rgba(0, 0, 0, .5);
 }
 

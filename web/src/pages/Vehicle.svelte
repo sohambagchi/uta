@@ -46,7 +46,7 @@
     {#if v.blocks.length}<span class="hs">block {v.blocks.join(", ")}</span>{/if}
     {#snippet right()}
       <Tag>{v.trips.length} trips</Tag>
-      <span class="rts">{#each routes as r}<RouteBullet short={r.short} color={r.color} mode={r.mode} size={20} />{/each}</span>
+      <span class="rts">{#each routes as r}<RouteBullet short={r.short} color={r.color} mode={r.mode} size={20} routeId={r.route_id} date={v.date} />{/each}</span>
       {#if routes.length > 1}<Tag>{routes.length} routes interlined</Tag>{/if}
       <Tag kind={swaps ? "warn" : "info"}>{swaps} swaps</Tag>
       <button class="chip" aria-pressed={showGps} onclick={() => router.set({ gps: showGps ? null : 1 })}>{showGps ? "Hide" : "Show"} GPS for the day</button>
@@ -78,7 +78,7 @@
             <tbody>
               {#each pairs as p}
                 <tr>
-                  <td><span class="pair"><RouteBullet short={p.a.short} color={p.a.color} mode={p.a.mode} size={18} />→<RouteBullet short={p.b.short} color={p.b.color} mode={p.b.mode} size={18} /></span></td>
+                  <td><span class="pair"><RouteBullet short={p.a.short} color={p.a.color} mode={p.a.mode} size={18} routeId={p.a.route_id} date={v.date} />→<RouteBullet short={p.b.short} color={p.b.color} mode={p.b.mode} size={18} routeId={p.b.route_id} date={v.date} /></span></td>
                   <td class="r"><DelayCell s={p.a.d_last} /></td>
                   <td class="r">{p.lay != null ? `${Math.round(p.lay / 60)} min` : "—"}</td>
                   <td class="r"><DelayCell s={p.b.d_first} /></td>
@@ -98,7 +98,7 @@
             <tbody>
               {#each v.trips as t (t.trip_id)}
                 <tr class="link" onclick={() => router.go(`trip/${t.trip_id}`, { date: v.date })}>
-                  <td><span class="pair"><RouteBullet short={t.short} color={t.color} mode={t.mode} size={20} /><span class="hd">{(t.head ?? "").replace(/ Station$/, "")}</span></span></td>
+                  <td><span class="pair"><RouteBullet short={t.short} color={t.color} mode={t.mode} size={20} routeId={t.route_id} date={v.date} /><span class="hd">{(t.head ?? "").replace(/ Station$/, "")}</span></span></td>
                   <td><a class="mono" href={router.href(`trip/${t.trip_id}`, { date: v.date })}>{t.trip_id}</a></td>
                   <td class="mono">{clock(t.sched_start)}–{clock(t.sched_end)}</td>
                   <td class="r">{#if t.in_gap}<Tag kind="hatch">{t.n} · outage</Tag>{:else}<NBadge n={t.n} label="" warn={t.n < 5} />{/if}</td>

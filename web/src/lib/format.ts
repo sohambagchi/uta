@@ -101,7 +101,7 @@ export function dcol(s: number | null | undefined): string {
 /** Text colour legible on dcol(s). */
 export function dink(s: number | null | undefined): string {
   if (s == null) return "var(--ink)";
-  return s < -60 || s > 300 ? "#ffffff" : "#16171a";
+  return s < -60 || s > 300 ? "#ffffff" : "#1e1a14";
 }
 export const DELAY_BINS: [string, string][] = [
   ["var(--early)", "< −1:00"], ["var(--ontime)", "±1:00"], ["var(--late-1)", "+1–3"],

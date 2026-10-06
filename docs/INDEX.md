@@ -33,3 +33,4 @@
 - [2026-09-22-1145-watch-build](changelog/2026-09-22-1145-watch-build.md) — 2.0.0, frontend rebuilds on change
 - [2026-09-22-1605-calendar-everywhere](changelog/2026-09-22-1605-calendar-everywhere.md) — one calendar for every date filter
 - [2026-09-23-1610-marey-loops](changelog/2026-09-23-1610-marey-loops.md) — 2.0.3, looping routes in the time-space diagram
+- [2026-09-23-1700-about-page](changelog/2026-09-23-1700-about-page.md) — About page: sources, method, storage, chart guide

@@ -15,11 +15,12 @@
   import Vehicle from "./pages/Vehicle.svelte";
   import Health from "./pages/Health.svelte";
   import Live from "./pages/Live.svelte";
+  import About from "./pages/About.svelte";
 
   const NAV: [string, string, string[]][] = [
     ["Network", "network", ["network"]], ["Routes", "routes", ["routes"]], ["Compare", "compare", ["compare"]],
     ["Stations", "stations", ["stations"]], ["Trips & vehicles", "trips", ["trips", "trip", "vehicle"]],
-    ["Data health", "health", ["health"]], ["Live", "live", ["live"]],
+    ["Data health", "health", ["health"]], ["Live", "live", ["live"]], ["About", "about", ["about"]],
   ];
 
   onMount(() => {
@@ -72,6 +73,7 @@
   {:else if page === "trips"}<Trips />
   {:else if page === "health"}<Health />
   {:else if page === "live"}<Live />
+  {:else if page === "about"}<About />
   {:else}<Network />{/if}
 </main>
 <Tooltip />

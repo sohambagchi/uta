@@ -24,13 +24,13 @@
   // The diverging delay palette (early | on time | late ramp), same bins as every chart.
   const STATUS = [
     { key: "early", label: "< −1:00", color: "#2b6cb0", test: (d: number) => d < -60 },
-    { key: "ok", label: "±1:00", color: "#9d9b94", test: (d: number) => d <= 60 },
+    { key: "ok", label: "±1:00", color: "#a49b88", test: (d: number) => d <= 60 },
     { key: "l1", label: "+1–3", color: "#e0a030", test: (d: number) => d <= 180 },
     { key: "l2", label: "+3–5", color: "#d2652a", test: (d: number) => d <= 300 },
     { key: "l3", label: "+5–10", color: "#b1331f", test: (d: number) => d <= 600 },
     { key: "l4", label: "> +10", color: "#6b1912", test: () => true },
   ];
-  const NO_DATA = { key: "none", label: "no estimate", color: "#a7a9ac" };
+  const NO_DATA = { key: "none", label: "no estimate", color: "#aea595" };
   const statusOf = (d: number | null) => (d == null ? NO_DATA : STATUS.find((s) => s.test(d))!);
 
   let container: HTMLDivElement;

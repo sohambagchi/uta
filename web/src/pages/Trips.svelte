@@ -54,7 +54,7 @@
           {#each rows.slice(0, LIMIT) as v (v.vehicle_id)}
             <tr class="link" onclick={() => router.go(`vehicle/${v.vehicle_id}`, { date: date || undefined })}>
               <td><a class="mono" href={router.href(`vehicle/${v.vehicle_id}`, { date: date || undefined })}>{v.vehicle_id}</a></td>
-              <td><span class="rts">{#each v.routes.slice(0, 6) as r}<RouteBullet short={r.short} color={r.color} mode={r.mode} size={20} />{/each}{#if v.routes.length > 6}<span class="muted">+{v.routes.length - 6}</span>{/if}</span></td>
+              <td><span class="rts">{#each v.routes.slice(0, 6) as r}<RouteBullet short={r.short} color={r.color} mode={r.mode} size={20} routeId={r.route_id} date={date || undefined} />{/each}{#if v.routes.length > 6}<span class="muted">+{v.routes.length - 6}</span>{/if}</span></td>
               <td class="r mono">{v.trips}</td>
               <td class="mono">{epochClock(v.t_first, false)}</td>
               <td class="mono">{epochClock(v.t_last, false)}</td>

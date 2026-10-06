@@ -1,7 +1,7 @@
 <script lang="ts">
   import { insights } from "../lib/api";
   import { app, load } from "../lib/app.svelte";
-  import { router } from "../lib/router.svelte";
+  import { router, routeHref, stationHref } from "../lib/router.svelte";
   import { clock, dateLabel, delay, dur, lineColor, title, MINUS } from "../lib/format";
   import ScopeBar from "../lib/ui/ScopeBar.svelte";
   import PageTitle from "../lib/ui/PageTitle.svelte";
@@ -38,13 +38,13 @@
   $effect(() => { app.loadNetwork(); });
 </script>
 
-<ScopeBar crumbs={[["Trips & vehicles", router.href("trips")], ...(v?.trip.block_id ? [["Block " + v.trip.block_id, null] as [string, null]] : []), ["Trip " + tripId, null]]} show={v ? ["date"] : []} dateDays={v?.days ?? []} />
+<ScopeBar crumbs={[["Trips & vehicles", router.href("trips")], ...(v ? [[v.trip.short ? "Route " + v.trip.short : "Route", routeHref(v.trip.route_id, v.trip.direction_id, v.trip.date)] as [string, string]] : []), ...(v?.trip.block_id ? [["Block " + v.trip.block_id, null] as [string, null]] : []), ["Trip " + tripId, null]]} show={v ? ["date"] : []} dateDays={v?.days ?? []} />
 {#if !v}
   <Loading error={res.error} />
 {:else}
   <PageTitle title="Trip {v.trip.trip_id}" sub="{dateLabel(v.trip.date)}{v.stops[0]?.sched != null ? ` · scheduled ${clock(v.stops[0].sched)} from ${short(v.stops[0].name)}` : ''}">
-    {#snippet lead()}<RouteBullet short={v.trip.short} color={v.trip.color} mode={v.trip.mode} size={34} />{/snippet}
-    <span class="hs">{v.trip.short} {title(v.trip.long)} · {v.trip.headsign ?? ""}</span>
+    {#snippet lead()}<RouteBullet short={v.trip.short} color={v.trip.color} mode={v.trip.mode} size={34} routeId={v.trip.route_id} dir={v.trip.direction_id} date={v.trip.date} />{/snippet}
+    <a class="hs" href={routeHref(v.trip.route_id, v.trip.direction_id, v.trip.date)}>{v.trip.short} {title(v.trip.long)} · {v.trip.headsign ?? ""}</a>
     {#snippet right()}
       {#each v.vehicles as veh}<a class="chip mono" href={router.href(`vehicle/${veh.vehicle_id}`, { date: v.trip.date })}>{veh.vehicle_id}</a>{/each}
       {#if v.trip.block_id}<Tag>block {v.trip.block_id}</Tag>{/if}
@@ -88,7 +88,7 @@
               <tbody>
                 {#each part as s (s.seq)}
                   <tr class:faint={!s.observed}>
-                    <td class="nm">{#if s.station_id}<a href={router.href(`stations/${s.station_id}`)}>{short(s.name)}</a>{:else}{short(s.name)}{/if}</td>
+                    <td class="nm">{#if s.station_id}<a href={stationHref(s.station_id, v.trip.date)}>{short(s.name)}</a>{:else}{short(s.name)}{/if}</td>
                     <td class="mono">{clock(s.sched)}</td>
                     <td class="mono">{s.observed ? clock(s.obs, true) : "—"}</td>
                     <td class="r">{#if s.observed}<DelayCell s={s.delay} />{:else}—{/if}</td>
@@ -107,7 +107,8 @@
 
 <style>
   .dim { opacity: .6; transition: opacity .15s; }
-  .hs { font-size: 20px; color: var(--muted); font-weight: 450; margin-left: 8px; }
+  .hs { font-size: 20px; color: var(--muted); font-weight: 450; margin-left: 8px; text-decoration: none; }
+  a.hs:hover { color: var(--ink); text-decoration: underline; }
   .nm { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
   .nm a { color: var(--ink); }
   tr.faint td, tr.faint td a { color: var(--faint); }
