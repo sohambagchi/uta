@@ -61,6 +61,17 @@ def day_date(day: int) -> date:
     return EPOCH + timedelta(days=day)
 
 
+def _ints(xs) -> str:
+    """Integers inlined into SQL (keys and day numbers only, never user text)."""
+    return ",".join(str(int(x)) for x in xs)
+
+
+def day_origins(conn: sqlite3.Connection, days) -> dict[int, int]:
+    """Origin (epoch of GTFS "midnight") of each day, from days, else computed."""
+    known = dict(conn.execute(f"SELECT day, origin FROM days WHERE day IN ({_ints(days)})")) if days else {}
+    return {d: known[d] if d in known else service_day_origin(day_date(d)) for d in days}
+
+
 def q(xs: list, p: float) -> float | None:
     """Linear-interpolated quantile of an ascending list."""
     if not xs:
@@ -367,10 +378,11 @@ def network_summary(ins: Insights, sc: Scope) -> dict:
     # service delivered: scheduled trips that ran while the collector was polling
     service = {"scheduled": 0, "observed": 0, "in_gaps": 0}
     fleet, gaps, origin = [], [], None
+    origins = day_origins(conn, sc.days)
     for d in sc.days:
         dd = day_date(d).isoformat()
-        f = ins.day(d)
-        t_first, t_last = covered_window(conn, f.origin)
+        f_origin = origins[d]
+        t_first, t_last = covered_window(conn, f_origin)
         if t_first is None:
             continue
         g = poll_gaps(conn, t_first, min(t_last + 60, int(time.time())))
@@ -384,7 +396,7 @@ def network_summary(ins: Insights, sc: Scope) -> dict:
             r = ref.routes.get(route_id)
             if not r or r["mode"] not in sc.modes or s0 is None:
                 continue
-            a, b = f.origin + s0, f.origin + s1
+            a, b = f_origin + s0, f_origin + s1
             if a < t_first + 600 or b > t_last - 300 or not sc.h0 <= s0 // 3600 < sc.h1:
                 continue          # not fully inside the collected window
             if any(g0 < b and g1 > a for g0, g1 in g):
@@ -394,9 +406,9 @@ def network_summary(ins: Insights, sc: Scope) -> dict:
             service["scheduled"] += 1
             service["observed"] += trip_id in observed_trips
         if d == sc.d1:
-            origin = f.origin
-            gaps = [[a - f.origin, b - f.origin] for a, b in g]
-            fleet = [x for x in fleet_curve(conn, d, f.origin, t_first, t_last, sched, ref, sc.modes)
+            origin = f_origin
+            gaps = [[a - f_origin, b - f_origin] for a, b in g]
+            fleet = [x for x in fleet_curve(conn, d, f_origin, t_first, t_last, sched, ref, sc.modes)
                      if sc.h0 * 3600 <= x["t"] <= sc.h1 * 3600]
     now_row = fleet[-1] if fleet else None
     return {
@@ -685,17 +697,23 @@ def station_view(ins: Insights, sc: Scope, station_id: str, board_until: int | N
         s["by_route"][route_id] += 1
         sched_rows.append((stop_id, trip_id, route_id, dir_, head, arr_s, dep_s))
 
-    # observed visits over the scope
-    rows = []
-    for d in sc.days:
-        f = ins.day(d)
-        for i in range(len(f.stop)):
-            if f.stop[i] in keys:
-                rows.append((d, i, f))
+    # observed visits at these stops over the scope: per day, merged visits in key order,
+    # then staged ones in arrival order (equal-key route rows keep that order below)
+    rows = []                 # (day, trip, stop, arr, delay, dwell or -1)
+    if keys and sc.days:
+        cond = (f"day IN ({_ints(sc.days)}) AND stop IN ({_ints(keys)}) AND {observed()} "
+                "AND delay IS NOT NULL AND arr IS NOT NULL")
+        cols = "day, trip, stop, arr, delay, CASE WHEN dwell >= 0 THEN dwell ELSE -1 END"
+        by_day = defaultdict(list)
+        for r in conn.execute(f"SELECT {cols} FROM visits WHERE {cond} ORDER BY day, route, stop, trip, seq"):
+            by_day[r[0]].append(tuple(r))
+        for r in conn.execute(f"SELECT {cols} FROM visits_new WHERE {cond} ORDER BY day, rowid"):
+            by_day[r[0]].append(tuple(r))
+        rows = [r for d in sc.days for r in by_day.get(d, ())]
     per_route = defaultdict(lambda: {"delays": [], "dwell": []})
     hours = defaultdict(Counter)
     trip_info = {}
-    need = {f.trip[i] for _, i, f in rows}
+    need = {r[1] for r in rows}
     if need:
         for k, tid, rid, dr, head in conn.execute(
                 f"SELECT key, trip_id, route_id, COALESCE(direction_id, 0), trip_headsign FROM trip_dim WHERE key IN ({_in(need)})",
@@ -703,24 +721,24 @@ def station_view(ins: Insights, sc: Scope, station_id: str, board_until: int | N
             trip_info[k] = (tid, rid, dr, head)
     obs_by_stop = Counter()
     board = []
-    for d, i, f in rows:
-        tid, rid, dr, head = trip_info.get(f.trip[i], (None, None, 0, None))
+    for d, trip, stop, arr, delay, dwell in rows:
+        tid, rid, dr, head = trip_info.get(trip, (None, None, 0, None))
         r = ref.routes.get(rid)
         if not r or r["mode"] not in sc.modes:
             continue
-        h = f.arr[i] // 3600
-        obs_by_stop[keys[f.stop[i]]] += 1
+        h = arr // 3600
+        obs_by_stop[keys[stop]] += 1
         if sc.h0 <= h < sc.h1:
             g = per_route[(rid, dr, head)]
-            g["delays"].append(f.delay[i])
-            if f.dwell[i] >= 0:
-                g["dwell"].append(f.dwell[i])
+            g["delays"].append(delay)
+            if dwell >= 0:
+                g["dwell"].append(dwell)
             if d == day:
                 hours[h][r["mode"]] += 1
         if d == day and sc.h0 <= h < sc.h1:
             board.append({"route_id": rid, "short": r["route_short_name"], "color": r["route_color"], "mode": r["mode"],
-                          "head": head, "trip_id": tid, "sched": f.arr[i] - f.delay[i], "obs": f.arr[i],
-                          "delay": f.delay[i], "dwell": f.dwell[i] if f.dwell[i] >= 0 else None})
+                          "head": head, "trip_id": tid, "sched": arr - delay, "obs": arr,
+                          "delay": delay, "dwell": dwell if dwell >= 0 else None})
     board.sort(key=lambda b: b["obs"])
     until = board_until if board_until is not None else (board[-1]["obs"] + 1 if board else 0)
     board = [b for b in board if b["obs"] <= until][-14:]
