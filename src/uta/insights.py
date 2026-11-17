@@ -18,6 +18,7 @@ import threading
 import time
 from array import array
 from collections import Counter, OrderedDict, defaultdict
+from itertools import groupby
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -92,6 +93,42 @@ def delay_stats(delays: list[int]) -> dict:
     late = sum(1 for d in s if d > LATE_S)
     return {"n": n, "otp": (n - early - late) / n, "early": early / n, "late": late / n,
             "median": q(s, .5), "p10": q(s, .1), "p90": q(s, .9)}
+
+
+def q_hist(vals, counts, p: float, n: int | None = None) -> float | None:
+    """q() of the ascending list a histogram stands for (counts[i] copies of vals[i], vals
+    ascending), with q's own arithmetic so the result is the same float."""
+    n = sum(counts) if n is None else n
+    if not n:
+        return None
+    k = (n - 1) * p
+    lo = math.floor(k)
+    hi = min(lo + 1, n - 1)
+    x_lo = None
+    c = 0
+    for v, m in zip(vals, counts):
+        c += m
+        if x_lo is None and c > lo:
+            x_lo = v
+        if c > hi:
+            return x_lo + (v - x_lo) * (k - lo)
+    raise ValueError("counts sum to less than n")
+
+
+def delay_stats_hist(vals, counts) -> dict:
+    """delay_stats() of a delay histogram (vals ascending): the same dict, keys and floats."""
+    n = sum(counts)
+    if not n:
+        return delay_stats([])
+    early = sum(c for v, c in zip(vals, counts) if v < EARLY_S)
+    late = sum(c for v, c in zip(vals, counts) if v > LATE_S)
+    return {"n": n, "otp": (n - early - late) / n, "early": early / n, "late": late / n,
+            "median": q_hist(vals, counts, .5, n), "p10": q_hist(vals, counts, .1, n), "p90": q_hist(vals, counts, .9, n)}
+
+
+def _hist_stats(h: Counter) -> dict:
+    vals = sorted(h)
+    return delay_stats_hist(vals, [h[v] for v in vals])
 
 
 # ---------------------------------------------------------------- reference data
@@ -315,64 +352,102 @@ def scheduled_trips(conn, service_date: str) -> list[tuple]:
 # ---------------------------------------------------------------- network
 
 def network_summary(ins: Insights, sc: Scope) -> dict:
+    """Delay KPIs, modes, hours, route ranking and station delays over a scope, plus the
+    service tally and fleet curve.
+
+    Counts and histograms come from the per-day rollup (cube.py) for days whose rollup is
+    current, topped up with staged visits, and from detail rows for any other day; delays
+    are integers, so the histograms give the exact quantiles a sorted list would. Station
+    delays and route quantiles under an hour filter are grouped from detail rows in SQL.
+    tests/reference_scan.py is the all-in-memory computation this must equal."""
+    from . import cube
     ref = ins.ref()
     conn = ins.conn()
     mode_of_key = {k: ref.routes[r]["mode"] for k, r in ref.route_by_key.items() if r in ref.routes}
-    by_mode = defaultdict(list)
-    by_mode_hour = defaultdict(list)
-    by_route = defaultdict(list)
-    by_route_hour = defaultdict(list)
-    by_station = defaultdict(list)
-    trips_by_route = defaultdict(set)
+    keys = sorted(k for k, m in mode_of_key.items() if m in sc.modes)
+    mm = cube.mode_map(conn)
+    current = cube.current_days(conn, sc.days, cube.mode_hash(mm))
+    cubed = [d for d in sc.days if d in current]
+    uncubed = [d for d in sc.days if d not in current]
+    in_hours = f"hour BETWEEN {sc.h0} AND {sc.h1 - 1}"
+    in_routes = f"route IN ({_ints(keys)})"
+    in_arr = f"arr >= {sc.h0 * 3600} AND arr < {sc.h1 * 3600}"
+
+    def rollup(table, cols, where, group):
+        src = cube.source(table, cubed, uncubed, mm)
+        return conn.execute(f"SELECT {group}, {cols} FROM ({src}) WHERE {where} GROUP BY {group} ORDER BY {group}") \
+            if src else ()
+
+    # counts per route and hour: sparklines, hours, dwell
+    by_route_hour = {}
     dwell_sum = dwell_n = 0
-    all_delays = []
-    for d in sc.days:
-        f = ins.day(d)
-        for i in range(len(f.delay)):
-            h = f.arr[i] // 3600
-            if not sc.h0 <= h < sc.h1:
-                continue
-            rk = f.route[i]
-            m = mode_of_key.get(rk)
-            if m is None or m not in sc.modes:
-                continue
-            dl = f.delay[i]
-            all_delays.append(dl)
-            by_mode[m].append(dl)
-            by_mode_hour[(m, h)].append(dl)
-            by_mode_hour[("all", h)].append(dl)
-            by_route[rk].append(dl)
-            by_route_hour[(rk, h)].append(dl)
-            st = ref.station_of_stop.get(f.stop[i])
-            if st:
-                by_station[st].append(dl)
-            trips_by_route[rk].add((d, f.trip[i]))
-            if f.dwell[i] >= 0:
-                dwell_sum += f.dwell[i]
-                dwell_n += 1
-    net = delay_stats(all_delays)
-    hours = sorted({h for _, h in by_mode_hour})
+    for rk, h, n, early, late, ds, dn in rollup(
+            "cube_route_hour", "SUM(n), SUM(early), SUM(late), SUM(dwell_sum), SUM(dwell_n)",
+            f"{in_hours} AND {in_routes} AND n > 0", "route, hour"):
+        by_route_hour[(rk, h)] = (n, early, late)
+        dwell_sum += ds
+        dwell_n += dn
+    # delay histograms per (mode, hour), ("all", hour), mode, and the whole scope
+    hist = defaultdict(Counter)
+    mode_ids = ",".join(str(MODES.index(m)) for m in sc.modes)
+    for mi, h, dl, n in rollup("cube_mode_delay", "SUM(n)", f"{in_hours} AND mode IN ({mode_ids})", "mode, hour, delay"):
+        m = MODES[mi]
+        for key in ((m, h), ("all", h), m, None):
+            hist[key][dl] += n
+    # delay histogram per route: the rollup holds the default hours only
+    by_route = defaultdict(Counter)
+    if (sc.h0, sc.h1) == cube.ROUTE_DELAY_HOURS:
+        rows = rollup("cube_route_delay", "SUM(n)", in_routes, "route, delay")
+    else:
+        rows = conn.execute(
+            f"""SELECT route, delay, COUNT(*) FROM visits_all
+                WHERE day IN ({_ints(sc.days)}) AND {cube.SAMPLE} AND {in_arr} AND {in_routes}
+                GROUP BY route, delay""") if sc.days else ()
+    for rk, dl, n in rows:
+        by_route[rk][dl] += n
+    # distinct trips per route with a sample in the hours
+    mask = (1 << sc.h1) - (1 << sc.h0) if sc.h1 > sc.h0 else 0
+    src = cube.source("cube_trip", cubed, uncubed, mm)
+    trips = dict(conn.execute(
+        f"""SELECT route, COUNT(*) FROM (SELECT DISTINCT day, route, trip FROM ({src})
+            WHERE hours & {mask} <> 0 AND {in_routes}) GROUP BY route""")) if src else {}
+
+    net = _hist_stats(hist[None])
+    hours = sorted(k[1] for k in hist if isinstance(k, tuple) and k[0] == "all")
     routes = []
-    for rk, ds in by_route.items():
+    for rk, hst in by_route.items():
         r = ref.routes.get(ref.route_by_key[rk])
         if not r:
             continue
-        s = delay_stats(ds)
+        s = _hist_stats(hst)
         spark = []
         for h in hours:
-            x = by_route_hour.get((rk, h), [])
-            spark.append(delay_stats(x)["otp"] if len(x) >= 5 else None)
+            n, early, late = by_route_hour.get((rk, h), (0, 0, 0))
+            spark.append((n - early - late) / n if n >= 5 else None)
         routes.append({"route_id": r["route_id"], "short": r["route_short_name"], "long": r["route_long_name"],
                        "color": r["route_color"], "text_color": r["route_text_color"], "mode": r["mode"],
-                       "trips": len(trips_by_route[rk]), "spark": spark, **s})
+                       "trips": trips.get(rk, 0), "spark": spark, **s})
     routes.sort(key=lambda r: (r["otp"] if r["otp"] is not None else 2, r["route_id"]))
+
+    # median delay per station (8+ samples), grouped in SQL, one station at a time
     stations = []
-    for sid, ds in by_station.items():
-        if len(ds) < 8 or sid not in ref.stations:
-            continue
-        name, lat, lon = ref.stations[sid]
-        ds.sort()
-        stations.append({"id": sid, "name": name, "lat": lat, "lon": lon, "n": len(ds), "median": q(ds, .5)})
+    if sc.days:
+        cur = conn.execute(
+            f"""SELECT s.station_id, g.delay, SUM(g.n) FROM (
+                    SELECT stop, delay, COUNT(*) AS n FROM visits_all
+                    WHERE day IN ({_ints(sc.days)}) AND {cube.SAMPLE} AND {in_arr} AND {in_routes}
+                    GROUP BY stop, delay) g
+                JOIN stop_keys sk ON sk.key = g.stop JOIN stops s ON s.stop_id = sk.stop_id
+                WHERE s.station_id IS NOT NULL AND s.station_id <> ''
+                GROUP BY s.station_id, g.delay ORDER BY s.station_id, g.delay""")
+        for sid, grp in groupby(cur, key=lambda r: r[0]):
+            grp = list(grp)
+            n = sum(r[2] for r in grp)
+            if n < 8 or sid not in ref.stations:
+                continue
+            name, lat, lon = ref.stations[sid]
+            stations.append({"id": sid, "name": name, "lat": lat, "lon": lon, "n": n,
+                             "median": q_hist([r[1] for r in grp], [r[2] for r in grp], .5, n)})
     stations.sort(key=lambda s: s["id"])
 
     # service delivered: scheduled trips that ran while the collector was polling
@@ -418,9 +493,9 @@ def network_summary(ins: Insights, sc: Scope) -> dict:
                 "vehicles_now": now_row["actual"] if now_row else None,
                 "vehicles_sched_now": now_row["sched"] if now_row else None,
                 "vehicles_at": now_row["t"] if now_row else None},
-        "modes": [{"mode": m, **delay_stats(by_mode[m])} for m in MODES if m in by_mode],
-        "mode_hour": [{"mode": m, "h": h, **{k: v for k, v in delay_stats(x).items() if k in ("n", "median", "otp")}}
-                      for (m, h), x in sorted(by_mode_hour.items(), key=lambda kv: (kv[0][0], kv[0][1]))],
+        "modes": [{"mode": m, **_hist_stats(hist[m])} for m in MODES if m in hist],
+        "mode_hour": [{"mode": m, "h": h, **{k: v for k, v in _hist_stats(hist[(m, h)]).items() if k in ("n", "median", "otp")}}
+                      for m, h in sorted(k for k in hist if isinstance(k, tuple))],
         "hours": hours,
         "routes": routes,
         "stations": stations,

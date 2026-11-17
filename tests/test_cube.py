@@ -21,21 +21,25 @@ def day_at(k, h, m=0, s=0):
 def ride_week(conn):
     """Mon-Thu: T1 (route 1) on time at A and late at B -- on Monday 50 min late, so its B
     visit falls in the next hour; T3 (route 2) observed at A, its B prediction dropped
-    early (recorded, not observed). Saturday: T4 at 25:00 and 25:10 (hours past 24).
-    Every day merged, with polls over the ridden hours."""
+    early (recorded, not observed). Station A thus has 8 weekday delays, enough to be
+    listed. Saturday: T4 at 25:00 and 25:10 (hours past 24). Every day merged, with polls
+    over the ridden hours."""
     ingest = Feeder(conn)
     for k in range(4):
-        b_late = 3005 if k == 0 else 100 * k
-        ingest(trip_update_feed(day_at(k, 7, 58), {
-            "T1": [(1, day_at(k, 8), day_at(k, 8, 0, 30)), (3, day_at(k, 8, 12), day_at(k, 8, 12))],
-            "T3": [(1, day_at(k, 8, 30), day_at(k, 8, 30)), (2, day_at(k, 8, 50), day_at(k, 8, 50))]}))
-        ingest(trip_update_feed(day_at(k, 8, 0, 10), {
-            "T1": [(1, day_at(k, 8), day_at(k, 8, 0, 30)), (3, day_at(k, 8, 12), day_at(k, 8, 12))],
-            "T3": [(1, day_at(k, 8, 30), day_at(k, 8, 30)), (2, day_at(k, 8, 50), day_at(k, 8, 50))]}))
-        ingest(trip_update_feed(day_at(k, 8, 29, 58), {
-            "T1": [(3, day_at(k, 8, 10) + b_late, day_at(k, 8, 10) + b_late)],
-            "T3": [(1, day_at(k, 8, 30, k * 20), day_at(k, 8, 30, k * 20)), (2, day_at(k, 8, 50), day_at(k, 8, 50))]}))
-        ingest(trip_update_feed(day_at(k, 8, 10) + b_late - 5, {"T1": [(3, day_at(k, 8, 10) + b_late, day_at(k, 8, 10) + b_late)]}))
+        b = day_at(k, 8, 10) + (3005 if k == 0 else 100 * k)      # T1's arrival at B
+        t3_a = day_at(k, 8, 30) + 3 * k                             # T3's arrival at A
+        t1 = [(1, day_at(k, 8), day_at(k, 8, 0, 30)), (3, day_at(k, 8, 12), day_at(k, 8, 12))]
+        t3 = [(1, day_at(k, 8, 30), day_at(k, 8, 30)), (2, day_at(k, 8, 50), day_at(k, 8, 50))]
+        feeds = [(day_at(k, 7, 58), {"T1": t1, "T3": t3}),
+                 (day_at(k, 8, 0, 10), {"T1": t1, "T3": t3}),               # A seen 10 s after arrival
+                 (day_at(k, 8, 29, 58), {"T3": [(1, t3_a, t3_a), t3[1]]}),
+                 (day_at(k, 8, 30, 30), {"T3": [t3[1]]}),
+                 (day_at(k, 8, 40), {}),                                    # T3's B dropped 10 min early
+                 (b - 5, {})]
+        for ts, trips in sorted(feeds, key=lambda f: f[0]):
+            if ts > day_at(k, 8, 0, 10) and ts <= b - 5:                    # T1 heads for B, last seen 5 s out
+                trips = {**trips, "T1": [(3, b, b)]}
+            ingest(trip_update_feed(ts, trips))
         ingest.flush(day_at(k, 10))
         conn.executemany("INSERT INTO polls (ts, feed_ts) VALUES (?, ?)",
                          [(day_at(k, 7, 50) + 10 * i, day_at(k, 7, 50) + 10 * i - 4) for i in range(6 * 80)])
@@ -197,3 +201,92 @@ def test_merge_cli_merges_and_builds_the_rollup(conn, tmp_path, capsys):
     assert "merged 1 staged visits" in capsys.readouterr().out
     [day] = history_days(conn)
     assert cube.stale_days(conn) == [] and stored_cube(conn, day) == python_cube(conn, day)
+
+
+# ---------------------------------------------------------------- readers
+
+SCOPES = [{}, {"to": "2026-09-21"}, {"h": "0-30"}, {"h": "8-9"}, {"h": "9-10"}, {"h": "8-10"}, {"h": "25-26"},
+          {"h": "0-31"}, {"h": "10-5"}, {"modes": "bus"}, {"modes": "rail"}, {"dows": "0"},
+          {"from": "2026-09-21", "to": "2026-09-26"}, {"from": "2026-09-22", "to": "2026-09-23", "h": "7-9"}]
+
+
+def scope(ins, kw):
+    return ins.scope(kw.get("from"), kw.get("to"), kw.get("dows"), kw.get("h"), kw.get("modes"))
+
+
+def assert_same_as_scan(conn):
+    """Every scope's network summary and health equal the all-in-memory scan, as JSON
+    (which also tells 100 from 100.0)."""
+    import json
+
+    import reference_scan
+    from uta import insights
+    ins = insights.Insights(lambda: conn)
+    for kw in SCOPES:
+        sc = scope(ins, kw)
+        got, want = insights.network_summary(ins, sc), reference_scan.network_summary_scan(ins, sc)
+        assert json.dumps(got) == json.dumps(want), kw
+        if not {"h", "modes", "dows"} & set(kw):
+            assert json.dumps(insights.health(ins, sc)) == json.dumps(reference_scan.health_scan(ins, sc)), kw
+    return ins
+
+
+def stage_more(conn):
+    """Staged, not merged: T1's Monday visit at B returns to the feed (both its rows are in
+    visits_all), and a first visit of T2 on Wednesday."""
+    ingest = Feeder(conn)
+    ingest(trip_update_feed(day_at(0, 9, 0), {"T1": [(3, day_at(0, 9, 0, 8), day_at(0, 9, 0, 8))]}))
+    ingest._apply([], day_at(0, 9, 5))
+    ingest(trip_update_feed(day_at(2, 16, 59, 55), {"T2": [(1, day_at(2, 17, 0, 3), day_at(2, 17, 0, 3))]}))
+    ingest._apply([], day_at(2, 17, 5))
+    assert conn.execute("SELECT COUNT(*) FROM visits_new").fetchone()[0] == 2
+
+
+def test_readers_equal_the_scan_with_the_rollup(conn):
+    ride_week(conn)
+    assert_same_as_scan(conn)
+
+
+def test_readers_equal_the_scan_without_the_rollup(conn):
+    ride_week(conn)
+    for t in (*cube.TABLES, "cube_days"):
+        conn.execute(f"DELETE FROM {t}")
+    conn.commit()
+    assert_same_as_scan(conn)
+
+
+def test_readers_equal_the_scan_with_staged_visits(conn):
+    ride_week(conn)
+    stage_more(conn)
+    assert_same_as_scan(conn)
+    # some days current, others stale (the backfill part-way through)
+    days = history_days(conn)
+    conn.execute(f"DELETE FROM cube_days WHERE day IN ({days[0]}, {days[2]})")
+    conn.commit()
+    assert_same_as_scan(conn)
+
+
+def test_trips_bitmask_counts_a_trip_once_across_hours(conn):
+    from uta import insights
+    ride_week(conn)
+    stage_more(conn)
+    ins = insights.Insights(lambda: conn)
+    for h in ("0-30", "8-9", "9-10", "8-10"):
+        [r1] = [r for r in insights.network_summary(ins, scope(ins, {"to": "2026-09-21", "h": h}))["routes"]
+                if r["short"] == "1"]
+        assert r1["trips"] == 1, h
+
+
+def test_quantiles_of_a_histogram_match_a_sorted_list():
+    from uta import insights
+    import random
+    random.seed(7)
+    for n in (1, 2, 3, 10, 11, 101):
+        xs = sorted(random.randint(-200, 600) for _ in range(n))
+        c = Counter(xs)
+        vals = sorted(c)
+        counts = [c[v] for v in vals]
+        for p in (.1, .5, .9):
+            assert repr(insights.q_hist(vals, counts, p)) == repr(insights.q(xs, p))
+        assert insights.delay_stats_hist(vals, counts) == insights.delay_stats(xs)
+    assert insights.delay_stats_hist([], []) == insights.delay_stats([])

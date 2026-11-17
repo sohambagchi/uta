@@ -12,7 +12,7 @@ from array import array
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from uta.db import OBS_LEAD_MAX, OBS_LEAD_MIN
+from uta.db import OBS_LEAD_MAX, OBS_LEAD_MIN, observed
 from uta.insights import (MODES, _error_kind, covered_window, day_date, day_origins, delay_stats, fleet_curve,
                           poll_gaps, q, scheduled_trips)
 from uta.timeutil import service_day_origin
