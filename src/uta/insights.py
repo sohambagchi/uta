@@ -243,7 +243,8 @@ class Insights:
         dw = {int(ch) for ch in (dows or "") if ch.isdigit() and int(ch) < 7}
         h0, h1 = 0, 30
         if hours and re.fullmatch(r"\d{1,2}-\d{1,2}", hours):
-            h0, h1 = map(int, hours.split("-"))
+            # 31 bounds the hour bitmask in cube_trip; service-day hours end near 30
+            h0, h1 = (min(int(x), 31) for x in hours.split("-"))
         ms = {m for m in (modes or "").split(",") if m in MODES} or set(MODES)
         have = {d["day"] for d in days}
         sel = [d for d in range(d0, d1 + 1) if d in have and (not dw or day_date(d).weekday() in dw)]
@@ -353,7 +354,7 @@ def network_summary(ins: Insights, sc: Scope) -> dict:
         routes.append({"route_id": r["route_id"], "short": r["route_short_name"], "long": r["route_long_name"],
                        "color": r["route_color"], "text_color": r["route_text_color"], "mode": r["mode"],
                        "trips": len(trips_by_route[rk]), "spark": spark, **s})
-    routes.sort(key=lambda r: (r["otp"] if r["otp"] is not None else 2))
+    routes.sort(key=lambda r: (r["otp"] if r["otp"] is not None else 2, r["route_id"]))
     stations = []
     for sid, ds in by_station.items():
         if len(ds) < 8 or sid not in ref.stations:
@@ -361,6 +362,7 @@ def network_summary(ins: Insights, sc: Scope) -> dict:
         name, lat, lon = ref.stations[sid]
         ds.sort()
         stations.append({"id": sid, "name": name, "lat": lat, "lon": lon, "n": len(ds), "median": q(ds, .5)})
+    stations.sort(key=lambda s: s["id"])
 
     # service delivered: scheduled trips that ran while the collector was polling
     service = {"scheduled": 0, "observed": 0, "in_gaps": 0}
