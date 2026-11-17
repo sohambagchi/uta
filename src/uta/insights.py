@@ -1,10 +1,11 @@
 """Query layer for the dashboard pages: network, route-day, station, trip, vehicle, data health.
 
-Most pages aggregate observed stop visits over a scope (a range of service days, weekdays,
-hours and modes). Each service day is read once into compact columns (DayFacts) and kept in
-memory; a finished day never changes, so its facts are cached until the process ends (LRU),
-while the current day is re-read at most every LIVE_TTL_S. Everything else (Marey diagrams,
-single trips, vehicles) reads one route, trip or vehicle directly.
+The network and health pages aggregate stop visits over a scope (a range of service days,
+weekdays, hours and modes). They read per-day rollups (cube.py) for days whose rollup is
+current, topped up with visits staged since the last merge, and group detail rows in SQL
+for anything a rollup doesn't hold; nothing materialises a scope's visits in Python.
+Everything else (Marey diagrams, stations, single trips, vehicles) reads one route, station,
+trip or vehicle directly.
 
 Times inside a service day are seconds after that day's origin (GTFS "midnight"), so 25:10
 stays 25:10; `origin` is sent alongside when the client needs wall-clock time.
@@ -16,12 +17,12 @@ import sqlite3
 import statistics
 import threading
 import time
-from array import array
 from collections import Counter, OrderedDict, defaultdict
-from itertools import groupby
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from itertools import groupby
 
+from . import cube
 from . import gps as gpsmod
 from .db import EPOCH, OBS_LEAD_MAX, OBS_LEAD_MIN, observed
 from .timeutil import service_day_origin
@@ -30,8 +31,6 @@ from .timeutil import service_day_origin
 EARLY_S, LATE_S = -60, 300
 # A gap between polls longer than this is the collector being offline.
 GAP_S = 120
-LIVE_TTL_S = 60
-CACHE_DAYS = 60
 # Timetable stops that aren't passenger stops (driver changeovers), left out of station lists.
 NON_PASSENGER = re.compile(r"OPERATOR RELIEF|RELIEF POINT", re.I)
 # Statistics with fewer samples than this are not drawn (a hatched cell / gap instead).
@@ -168,55 +167,14 @@ def load_ref(conn: sqlite3.Connection) -> Ref:
     )
 
 
-# ---------------------------------------------------------------- per-day facts
-
-@dataclass
-class DayFacts:
-    """Observed visits of one service day as parallel columns, plus per-route counts."""
-    day: int
-    origin: int
-    route: array = field(default_factory=lambda: array("i"))     # route_keys.key
-    stop: array = field(default_factory=lambda: array("i"))      # stop_keys.key
-    trip: array = field(default_factory=lambda: array("i"))      # trip_dim.key
-    arr: array = field(default_factory=lambda: array("i"))       # seconds after origin
-    delay: array = field(default_factory=lambda: array("i"))
-    dwell: array = field(default_factory=lambda: array("i"))     # -1: unknown
-    recorded: Counter = field(default_factory=Counter)           # route key -> visits written
-    obs_count: Counter = field(default_factory=Counter)          # route key -> observed visits
-    loaded_at: float = 0.0
-
-
-def read_day(conn: sqlite3.Connection, day: int) -> DayFacts:
-    origin = conn.execute("SELECT origin FROM days WHERE day = ?", (day,)).fetchone()
-    f = DayFacts(day, origin[0] if origin else service_day_origin(day_date(day)))
-    # A key search since v4 (visits is clustered on day): one contiguous run per day.
-    for route, stop, trip, arr, delay, dwell, lead in conn.execute(
-            "SELECT route, stop, trip, arr, delay, dwell, lead_s FROM visits_all WHERE day = ?", (day,)):
-        f.recorded[route] += 1
-        if lead is None or not OBS_LEAD_MIN <= lead <= OBS_LEAD_MAX:
-            continue
-        f.obs_count[route] += 1
-        if delay is None or arr is None:
-            continue
-        f.route.append(route)
-        f.stop.append(stop)
-        f.trip.append(trip)
-        f.arr.append(arr)
-        f.delay.append(delay)
-        f.dwell.append(dwell if dwell is not None and dwell >= 0 else -1)
-    f.loaded_at = time.time()
-    return f
-
-
 class Insights:
-    """Per-process cache of reference data and day facts over a read-only connection factory."""
+    """Per-process cache of reference data and computed results over a read-only connection factory."""
 
     def __init__(self, conn_factory):
         self.conn = conn_factory
         self._lock = threading.Lock()
         self._ref: Ref | None = None
         self._ref_checked = 0.0
-        self._days: OrderedDict[int, DayFacts] = OrderedDict()
         self._memo: dict = {}
 
     # ---- caches
@@ -236,25 +194,6 @@ class Insights:
                     self._memo.clear()
                 self._ref_checked = now
             return self._ref
-
-    def day(self, day: int) -> DayFacts:
-        with self._lock:
-            f = self._days.get(day)
-            if f and (self._finished(f) or time.time() - f.loaded_at < LIVE_TTL_S):
-                self._days.move_to_end(day)
-                return f
-        f = read_day(self.conn(), day)
-        with self._lock:
-            self._days[day] = f
-            self._days.move_to_end(day)
-            while len(self._days) > CACHE_DAYS:
-                self._days.popitem(last=False)
-        return f
-
-    @staticmethod
-    def _finished(f: DayFacts) -> bool:
-        # the last owl trips of a service day end by ~30 h; visits are final a few minutes later
-        return f.loaded_at > f.origin + 31 * 3600
 
     def memo(self, key, fn, finished: bool):
         """Cache a computed result for finished scopes; recompute others."""
@@ -360,7 +299,6 @@ def network_summary(ins: Insights, sc: Scope) -> dict:
     are integers, so the histograms give the exact quantiles a sorted list would. Station
     delays and route quantiles under an hour filter are grouped from detail rows in SQL.
     tests/reference_scan.py is the all-in-memory computation this must equal."""
-    from . import cube
     ref = ins.ref()
     conn = ins.conn()
     mode_of_key = {k: ref.routes[r]["mode"] for k, r in ref.route_by_key.items() if r in ref.routes}
@@ -1102,13 +1040,16 @@ def health(ins: Insights, sc: Scope) -> dict:
     first_stops = Counter()
     recorded = Counter()
     obs_n = Counter()
+    origins = day_origins(conn, sc.days)
+    covered = []
     for d in sc.days:
-        f = ins.day(d)
-        t_first, t_last = covered_window(conn, f.origin)
+        origin = origins[d]
+        t_first, t_last = covered_window(conn, origin)
         if t_first is None:
             continue
-        g = [(a - f.origin, b - f.origin) for a, b in poll_gaps(conn, t_first, min(t_last + 60, int(time.time())))]
-        lo, hi = t_first - f.origin, t_last - f.origin
+        covered.append(d)
+        g = [(a - origin, b - origin) for a, b in poll_gaps(conn, t_first, min(t_last + 60, int(time.time())))]
+        lo, hi = t_first - origin, t_last - origin
         for route_id, arr_s, first in conn.execute(
                 """SELECT t.route_id, st.arrival_s,
                           st.stop_sequence = (SELECT MIN(stop_sequence) FROM stop_times x WHERE x.trip_id = st.trip_id)
@@ -1119,10 +1060,14 @@ def health(ins: Insights, sc: Scope) -> dict:
                 continue
             sched_ex[route_id] += 1
             first_stops[route_id] += bool(first)
-        for rk, n in f.recorded.items():
-            recorded[ref.route_by_key.get(rk)] += n
-        for rk, n in f.obs_count.items():
-            obs_n[ref.route_by_key.get(rk)] += n
+    # visits written and observed per route on those days, from the rollup (cube.py)
+    mm = cube.mode_map(conn)
+    current = cube.current_days(conn, covered, cube.mode_hash(mm))
+    src = cube.source("cube_route_hour", [d for d in covered if d in current], [d for d in covered if d not in current], mm)
+    for rk, nv, no in conn.execute(f"SELECT route, SUM(n_visits), SUM(n_observed) FROM ({src}) GROUP BY route") \
+            if src else ():
+        recorded[ref.route_by_key.get(rk)] += nv
+        obs_n[ref.route_by_key.get(rk)] += no
     coverage = []
     for rid, n in sched_ex.items():
         r = ref.routes.get(rid)
