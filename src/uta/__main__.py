@@ -1,4 +1,4 @@
-"""CLI entrypoint: `uta {import-gtfs,collect,serve,up,snapshot}`."""
+"""CLI entrypoint: `uta {import-gtfs,collect,serve,up,snapshot,merge}`."""
 
 import argparse
 import logging
@@ -6,8 +6,9 @@ import os
 import signal
 import sys
 import threading
+import time
 
-from . import collector, db, gtfs_static
+from . import collector, cube, db, gtfs_static
 
 
 def main(argv=None):
@@ -39,6 +40,9 @@ def main(argv=None):
     s = sub.add_parser("snapshot", help="consistent copy of the database, safe while collecting")
     s.add_argument("dest", nargs="?", default="data/dev.db", help="output path (default: data/dev.db)")
 
+    s = sub.add_parser("merge", help="merge staged visits and rebuild their rollup now (stop the collector first)")
+    s.add_argument("--backfill", action="store_true", help="also rebuild every stale rollup day")
+
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -66,6 +70,17 @@ def run(args):
         conn = db.connect(args.db, readonly=True)
         db.backup(conn, args.dest)
         print(f"{args.db} -> {args.dest}")
+    elif args.cmd == "merge":
+        from .history import History
+        conn = db.connect(args.db)
+        db.init(conn)
+        t0 = time.time()
+        with conn:
+            n = History(conn).merge_staged()
+        print(f"merged {n} staged visits ({time.time() - t0:.1f}s)")
+        while args.backfill and (days := cube.refresh_stale(conn, 1)):
+            print(f"rollup rebuilt for day {days[0]}")
+        print("rollup:", cube.status(conn))
     elif args.cmd == "collect":
         # stop cleanly on SIGTERM (systemd) / Ctrl-C so in-flight visits are saved
         stop = threading.Event()

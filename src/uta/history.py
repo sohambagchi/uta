@@ -10,7 +10,7 @@ import time
 from dataclasses import astuple, dataclass
 from datetime import date
 
-from . import db, gps
+from . import cube, db, gps
 from .timeutil import service_day_origin
 
 log = logging.getLogger(__name__)
@@ -143,17 +143,21 @@ class History:
         self.conn.executemany("INSERT INTO visits_new VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                               [self.encode_visit(v) for v in visits])
 
-    def merge_staged(self) -> int:
-        """Move visits_new into visits in key order, then refresh day_stats.
+    def merge_staged(self, rollup: bool = True) -> int:
+        """Move visits_new into visits in key order, then refresh day_stats and rebuild the
+        rollup (cube.py) of the days touched, all in the caller's transaction.
 
         Key order is the v4 one (day first), so a batch lands as an append at the end of
         the table; inserting the same batch in v3's route order touched ~10x the pages.
+        rollup=False leaves those days' rollups marked stale instead, for the backfill.
         """
         rows = self.conn.execute(
             "SELECT * FROM visits_new ORDER BY day, route, stop, trip, seq, rowid").fetchall()
         self.upsert_rows(rows)
         self.conn.execute("DELETE FROM visits_new")
+        days = sorted(self.dirty_days)      # refresh_day_stats clears them
         self.refresh_day_stats()
+        (cube.refresh if rollup else cube.forget)(self.conn, days)
         return len(rows)
 
     def write_visits(self, visits) -> int:

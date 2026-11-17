@@ -268,6 +268,40 @@ CREATE TABLE IF NOT EXISTS visits_new (
     n_updates INTEGER
 );
 
+-- Per-day rollups of visits for the network and health pages (cube.py), rebuilt whole per
+-- day from visits; visits stays the source of truth. Day first, like visits, so a day's
+-- rebuild rewrites one contiguous run. A day is current while cube_days matches day_stats.
+CREATE TABLE IF NOT EXISTS cube_route_hour (
+    day INTEGER NOT NULL, hour INTEGER NOT NULL, route INTEGER NOT NULL,
+    n_visits   INTEGER NOT NULL,    -- every visit written (health)
+    n_observed INTEGER NOT NULL,    -- observed visits (health)
+    n          INTEGER NOT NULL,    -- observed with an arrival and a delay: the delay sample
+    early INTEGER NOT NULL, late INTEGER NOT NULL,
+    dwell_sum INTEGER NOT NULL, dwell_n INTEGER NOT NULL,
+    PRIMARY KEY (day, hour, route)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cube_mode_delay (     -- delay histogram per hour and mode
+    day INTEGER NOT NULL, hour INTEGER NOT NULL, mode INTEGER NOT NULL,   -- index in insights.MODES
+    delay INTEGER NOT NULL, n INTEGER NOT NULL,
+    PRIMARY KEY (day, hour, mode, delay)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cube_route_delay (    -- delay histogram per route, default hours only
+    day INTEGER NOT NULL, route INTEGER NOT NULL, delay INTEGER NOT NULL, n INTEGER NOT NULL,
+    PRIMARY KEY (day, route, delay)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cube_trip (           -- hours: bitmask of hours with a delay sample
+    day INTEGER NOT NULL, route INTEGER NOT NULL, trip INTEGER NOT NULL, hours INTEGER NOT NULL,
+    PRIMARY KEY (day, route, trip)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS cube_days (
+    day        INTEGER PRIMARY KEY,
+    version    INTEGER NOT NULL,    -- cube.CUBE_VERSION
+    n_visits   INTEGER,             -- day_stats when built
+    n_observed INTEGER,
+    mode_hash  TEXT NOT NULL,       -- route modes when built (cube.mode_hash)
+    built_at   INTEGER
+);
+
 -- Collector state that must survive a restart (in-flight visits and trips), zstd JSON.
 CREATE TABLE IF NOT EXISTS collector_state (
     name TEXT PRIMARY KEY,

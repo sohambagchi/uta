@@ -25,7 +25,7 @@ from functools import lru_cache
 import requests
 from google.transit import gtfs_realtime_pb2 as rt
 
-from . import db, gtfs_static, history
+from . import cube, db, gtfs_static, history
 from .history import History, TripRun, Visit
 from .timeutil import infer_service_date, service_day_origin
 
@@ -37,6 +37,8 @@ COMMIT_EVERY_S = 60
 CHECKPOINT_EVERY_S = 300
 MERGE_EVERY_S = 6 * 3600
 SEAL_EVERY_S = 3600
+# With no rollup day stale, look for one again this often (cube.py).
+CUBE_IDLE_S = 600
 # UTA regenerates both feeds about every 10 s (measured 2026-09-21); polling faster
 # only re-reads the same snapshot, slower drops snapshots and stales observed times.
 POLL_INTERVAL_S = 10.0
@@ -406,10 +408,31 @@ def checkpoint(conn: sqlite3.Connection, state: PollState) -> int:
 
 
 def merge(conn: sqlite3.Connection, state: PollState) -> int:
-    """Merge staged visits into the visits table (and refresh day_stats)."""
+    """Merge staged visits into the visits table (and refresh day_stats and the rollup).
+
+    A failure in the rollup rolls the whole merge back; the merge is then retried without it
+    (those days are left stale for the backfill), so a rollup bug never stops collection."""
     commit(conn, state)
-    with conn:
-        return state.history.merge_staged()
+    try:
+        with conn:
+            return state.history.merge_staged()
+    except Exception:
+        log.exception("merge with rollup failed; merging without it")
+        state.history.dirty_days.clear()
+        with conn:
+            return state.history.merge_staged(rollup=False)
+
+
+def backfill(conn: sqlite3.Connection, limit: int = 1) -> list[int] | None:
+    """Rebuild up to `limit` stale rollup days (cube.refresh_stale). None on failure, which
+    is logged and never stops collection: readers fall back to detail rows."""
+    try:
+        return cube.refresh_stale(conn, limit)
+    except Exception:
+        log.exception("rollup backfill failed")
+        if conn.in_transaction:
+            conn.rollback()
+        return None
 
 
 def run(db_path: str | None = None, interval: float = POLL_INTERVAL_S, static_check_hours: float = 6.0,
@@ -417,10 +440,14 @@ def run(db_path: str | None = None, interval: float = POLL_INTERVAL_S, static_ch
     conn = db.connect(db_path)
     db.init(conn)
     gtfs_static.derive_if_stale(conn)
+    # the newest stale days first (today, yesterday), the rest one per poll below
+    built = backfill(conn, limit=2)
+    log.info("rollup: rebuilt days %s", built)
     lookup = StaticLookup(conn)
     state = PollState(tracker=Tracker.load(conn), history=History(conn))
     last_static = 0.0
     last = dict.fromkeys(("merged", "checkpoint", "committed", "sealed"), time.time())
+    cube_next, cube_built = 0.0, bool(built)
     while stop_flag is None or not stop_flag.is_set():
         t0 = time.time()
         if t0 - last_static > static_check_hours * 3600:
@@ -444,6 +471,21 @@ def run(db_path: str | None = None, interval: float = POLL_INTERVAL_S, static_ch
             with conn:
                 stats["gps_sealed"] = history.seal_gps(conn)
             last["sealed"] = t0
+        if t0 >= cube_next:
+            # beside, not inside, the job loop above, which runs one job per poll
+            built = backfill(conn)
+            if built:
+                stats["cube"] = built
+                cube_built = True
+            else:
+                cube_next = t0 + CUBE_IDLE_S
+                if built is not None and cube_built:
+                    cube_built = False
+                    try:
+                        cube.analyze(conn)
+                        log.info("rollup backfill done: %s", cube.status(conn))
+                    except Exception:
+                        log.exception("rollup ANALYZE failed")
         log.info("poll: %s (%.1fs)", stats, time.time() - t0)
         wait = max(1.0, interval - (time.time() - t0))
         if stop_flag is not None:
