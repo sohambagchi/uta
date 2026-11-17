@@ -290,3 +290,22 @@ def test_quantiles_of_a_histogram_match_a_sorted_list():
             assert repr(insights.q_hist(vals, counts, p)) == repr(insights.q(xs, p))
         assert insights.delay_stats_hist(vals, counts) == insights.delay_stats(xs)
     assert insights.delay_stats_hist([], []) == insights.delay_stats([])
+
+
+def test_network_summary_is_memoised_once_the_scope_is_over(conn, monkeypatch):
+    from uta import insights
+    ride_week(conn)
+    ins = insights.Insights(lambda: conn)
+    sc = scope(ins, {})
+    first = insights.network_summary(ins, sc)
+    assert insights.network_summary(ins, scope(ins, {})) is first          # 2026-09: long over
+    assert insights.network_summary(ins, scope(ins, {"h": "8-9"})) is not first
+    # a scope ending on a day still running is recomputed every time
+    monkeypatch.setattr(insights.time, "time", lambda: SAT + 28 * 3600)
+    sc = scope(ins, {})
+    assert insights.network_summary(ins, sc) is not insights.network_summary(ins, sc)
+    monkeypatch.undo()
+    # bounded
+    for h in range(insights.MEMO_MAX + 5):
+        insights.network_summary(ins, scope(ins, {"h": f"{h % 31}-{h // 31 + 25}"}))
+    assert len(ins._memo) == insights.MEMO_MAX

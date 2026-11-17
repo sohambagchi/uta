@@ -35,6 +35,8 @@ GAP_S = 120
 NON_PASSENGER = re.compile(r"OPERATOR RELIEF|RELIEF POINT", re.I)
 # Statistics with fewer samples than this are not drawn (a hatched cell / gap instead).
 MIN_N = 3
+# Computed results kept per process (finished scopes only), least recently used dropped first.
+MEMO_MAX = 64
 
 MODES = ("bus", "lrt", "streetcar", "rail")
 # GTFS gives the S-Line streetcar route_type 0 like TRAX; UTA names it by route number.
@@ -175,7 +177,7 @@ class Insights:
         self._lock = threading.Lock()
         self._ref: Ref | None = None
         self._ref_checked = 0.0
-        self._memo: dict = {}
+        self._memo: OrderedDict = OrderedDict()
 
     # ---- caches
 
@@ -196,14 +198,20 @@ class Insights:
             return self._ref
 
     def memo(self, key, fn, finished: bool):
-        """Cache a computed result for finished scopes; recompute others."""
-        if finished and key in self._memo:
-            return self._memo[key]
+        """Cache a computed result for finished scopes (an LRU of MEMO_MAX); recompute others.
+        Cached results are shared: callers must not mutate them."""
+        if finished:
+            with self._lock:
+                if key in self._memo:
+                    self._memo.move_to_end(key)
+                    return self._memo[key]
         v = fn()
         if finished:
-            if len(self._memo) > 500:
-                self._memo.clear()
-            self._memo[key] = v
+            with self._lock:
+                self._memo[key] = v
+                self._memo.move_to_end(key)
+                while len(self._memo) > MEMO_MAX:
+                    self._memo.popitem(last=False)
         return v
 
     # ---- scope
@@ -251,6 +259,11 @@ class Scope:
     def key(self):
         return (self.d0, self.d1, tuple(self.days), tuple(sorted(self.dows)), self.h0, self.h1, tuple(sorted(self.modes)))
 
+    def finished(self) -> bool:
+        """Every day in range is over (a service day's last trips end by ~30 h), so results
+        over it no longer change."""
+        return service_day_origin(day_date(self.d1)) + 31 * 3600 < time.time()
+
     def describe(self) -> dict:
         return {"from": day_date(self.d0).isoformat(), "to": day_date(self.d1).isoformat(),
                 "days": [day_date(d).isoformat() for d in self.days], "h": [self.h0, self.h1],
@@ -291,6 +304,12 @@ def scheduled_trips(conn, service_date: str) -> list[tuple]:
 # ---------------------------------------------------------------- network
 
 def network_summary(ins: Insights, sc: Scope) -> dict:
+    """network_summary_uncached, memoised per scope once the scope's days are over."""
+    ins.ref()                   # a new feed clears the memo first
+    return ins.memo(("network", sc.key()), lambda: network_summary_uncached(ins, sc), sc.finished())
+
+
+def network_summary_uncached(ins: Insights, sc: Scope) -> dict:
     """Delay KPIs, modes, hours, route ranking and station delays over a scope, plus the
     service tally and fleet curve.
 
