@@ -309,3 +309,13 @@ def test_network_summary_is_memoised_once_the_scope_is_over(conn, monkeypatch):
     for h in range(insights.MEMO_MAX + 5):
         insights.network_summary(ins, scope(ins, {"h": f"{h % 31}-{h // 31 + 25}"}))
     assert len(ins._memo) == insights.MEMO_MAX
+
+
+def test_status_reports_the_rollup(conn, tmp_path):
+    from fastapi.testclient import TestClient
+    from uta.server import create_app
+    ride_week(conn)
+    conn.execute("DELETE FROM cube_days WHERE day = (SELECT MIN(day) FROM cube_days)")
+    conn.commit()
+    st = TestClient(create_app(str(tmp_path / "t.db"))).get("/api/status").json()
+    assert st["rollup"] == {"version": cube.CUBE_VERSION, "days": 5, "current": 4, "stale": 1}

@@ -5,6 +5,10 @@
 - [2026-09-21-2322-claude-design-prompt](analysis-artifacts/2026-09-21-2322-claude-design-prompt.md) — Claude Design brief: question space the data supports and the UI to design for it
 - [2026-10-02-1644-migration-plan-at-12-days](analysis-artifacts/2026-10-02-1644-migration-plan-at-12-days.md) — does the hosting plan hold at 12 days? (growth 2× the estimate; the merge writes 50× the data it stores)
 
+## Plans
+
+- [2026-11-17-1333-insights-rollup-cube](plan/2026-11-17-1333-insights-rollup-cube.md) — per-day rollup for the insights aggregates (implemented in 2.2.x)
+
 ## Decisions
 
 - [2026-09-21-2016-observed-lead-window](adr/2026-09-21-2016-observed-lead-window.md) — what counts as an observed stop visit (deletion superseded by v3)
@@ -17,9 +21,10 @@
 - [2026-09-21-2130-subway-design](adr/2026-09-21-2130-subway-design.md) — NYC-subway visual design, light by default
 - [2026-09-21-2200-background-collector](adr/2026-09-21-2200-background-collector.md) — collector as a pinned service; only it migrates
 - [2026-09-21-2300-compact-history](adr/2026-09-21-2300-compact-history.md) — schema v3: compact visits written once, trip vehicles, GPS blocks, tmpfs live state
-- [2026-09-22-0025-analytics-dashboard](adr/2026-09-22-0025-analytics-dashboard.md) — pages per level, per-day facts in memory, minimal text
+- [2026-09-22-0025-analytics-dashboard](adr/2026-09-22-0025-analytics-dashboard.md) — pages per level, per-day facts in memory (superseded by the rollup), minimal text
 - [2026-09-22-1159-multi-node-hosting](adr/2026-09-22-1159-multi-node-hosting.md) — two local collectors → R2 inbox → merged copy on GCP, Pages frontend via Cloudflare Tunnel
 - [2026-10-06-0040-visits-clustered-on-day](adr/2026-10-06-0040-visits-clustered-on-day.md) — schema v4: `visits` keyed on day first, so a merge appends instead of touching every route-stop group
+- [2026-11-17-1500-insights-rollup-cube](adr/2026-11-17-1500-insights-rollup-cube.md) — per-day rollups (counts, exact delay histograms, trip hour bitmask) replace the in-memory per-day facts
 
 ## Changes
 
@@ -37,3 +42,4 @@
 - [2026-09-23-1610-marey-loops](changelog/2026-09-23-1610-marey-loops.md) — 2.0.3, looping routes in the time-space diagram
 - [2026-09-23-1700-about-page](changelog/2026-09-23-1700-about-page.md) — About page: sources, method, storage, chart guide
 - [2026-10-06-0040-schema-v4-day-clustered-visits](changelog/2026-10-06-0040-schema-v4-day-clustered-visits.md) — 2.1.0, schema v4 with the deploy and rollback steps
+- [2026-11-17-1500-insights-rollup-cube](changelog/2026-11-17-1500-insights-rollup-cube.md) — 2.2.x, per-day rollup with the deploy and rollback steps

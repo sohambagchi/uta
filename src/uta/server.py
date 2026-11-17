@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import analytics, db, insights
+from . import analytics, cube, db, insights
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -84,6 +84,8 @@ def create_app(db_path: str | None = None, migrate: bool = False) -> FastAPI:
                 (int(time.time()) - db.LIVE_MAX_AGE_S,)).fetchone()[0] if lc else 0,
             "last_poll": {k: last[k] for k in last.keys() if k != "kind"} if last else None,
             "last_ok_poll_age_s": int(time.time() - last_ok["ts"]) if last_ok else None,
+            # days whose per-day rollup is current; stale days are read slowly from detail rows
+            "rollup": cube.status(c),
         }
 
     @app.get("/api/routes")
