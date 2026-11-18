@@ -1,6 +1,6 @@
 # Plan: per-day rollup cube for the insights aggregates
 
-**Status:** implemented in 2.2.0–2.2.6 ([ADR](../adr/2026-11-17-1500-insights-rollup-cube.md), [changelog](../changelog/2026-11-17-1500-insights-rollup-cube.md)); C4–C7 landed as one commit. **Measurements taken 2026-11-17** on a consistent snapshot of
+**Status:** implemented in 2.2.0–2.2.6 ([ADR](../adr/2026-11-17-1500-insights-rollup-cube.md), [changelog](../changelog/2026-11-17-1500-insights-rollup-cube.md)); C4–C7 landed as one commit. Deployed to the collector 2026-11-18 01:27 MST. **Measurements taken 2026-11-17** on a consistent snapshot of
 `data/uta.db`: 937 MB (+189 MB WAL), **58 service days**, 10,698,832 rows in `visits` (+78,930 staged in
 `visits_new`), **8,546,708 observed visits with a delay**, 86 route keys, 5,315 stop keys, 3,292
 stations. Representative complete day 20773 carries 177,181 delay samples. Timings are warm-cache with

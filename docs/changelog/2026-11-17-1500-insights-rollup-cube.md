@@ -33,6 +33,21 @@ than 5 vehicles, ~01:15–03:20 MST on weeknights).
    `rollup: rebuilt days`, a `cube` entry per poll, then `rollup backfill done`.
 6. Check: no `WARNING`/`ERROR`; every rollup row equal to `cube._select` over `visits`.
 
+## Deployed 2026-11-18 01:27 MST (2.2.6)
+
+- Gate: 2 vehicles live, ≤ 3 in the previous 5 min (from 01:26:47; the count fell below 5 at ~01:25).
+- Backup: `data/uta.db.offsite-20261118-012656.bak.zst`, 490,936,607 bytes, sha256
+  `ed5181e4ace69c717ded38ce3b245f8f558848e7a6f3b89772c1e24f7b0337a2`; restored copy passes `quick_check`.
+- Stop saved 59 in-flight visits; `uta merge` 27,739 staged visits in 2.3 s; collector down ~14 s
+  between polls.
+- Backfill: 58 days current by 01:36:52, polls median 1.8 s / max 3.1 s during it.
+- Every live rollup row equals `cube._select` over `visits` (58 days). Post-switch snapshot:
+  48 station, 13 network (incl. whole span) and 3 health scopes byte-identical to 2.2.0; whole-span
+  health 50 s → 31 s.
+- First automatic merge 07:28:04 (26,890 visits): no errors, 59/59 days current. The poll took
+  15.1 s, ~12 s of it the static GTFS download sharing that poll; merge and rollup ~3 s.
+- No `WARNING`/`ERROR` from 01:27:39 to 07:29.
+
 ## Rolling back
 
 - **Code:** tag `pre-rollup` (2.1.0, the build that was running). That build is pinned as a GC root
