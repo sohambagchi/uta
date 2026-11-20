@@ -10,9 +10,8 @@ import zipfile
 from collections import Counter, defaultdict
 from datetime import date, datetime
 
-import requests
-
 from . import db
+from .http import client as http
 from .timeutil import daterange, parse_gtfs_time
 
 log = logging.getLogger(__name__)
@@ -21,9 +20,7 @@ STATIC_URL = "https://apps.rideuta.com/tms/gtfs/Static"
 
 
 def download(url: str = STATIC_URL) -> bytes:
-    resp = requests.get(url, timeout=120)
-    resp.raise_for_status()
-    return resp.content
+    return http.get(url, timeout=120).content
 
 
 def _rows(zf: zipfile.ZipFile, name: str):

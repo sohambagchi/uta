@@ -22,10 +22,10 @@ from dataclasses import dataclass, field
 from datetime import date
 from functools import lru_cache
 
-import requests
 from google.transit import gtfs_realtime_pb2 as rt
 
 from . import cube, db, gtfs_static, history
+from .http import client as http
 from .history import History, TripRun, Visit
 from .timeutil import infer_service_date, service_day_origin
 
@@ -45,11 +45,15 @@ POLL_INTERVAL_S = 10.0
 # GPS history keeps one ping per vehicle per this many seconds (vehicles report
 # every ~10 s); the live map uses every snapshot regardless.
 POSITION_EVERY_S = 30
+# After consecutive failed polls the wait doubles (10, 20, 40 s) up to this; a success resets it.
+# Failures that alternate with successes (one of the two backends down) never back off.
+BACKOFF_MAX_S = 60
+# A failed static GTFS download is retried this much later, not on the next poll.
+STATIC_RETRY_S = 1800
 
 
 def fetch_feed(url: str) -> rt.FeedMessage:
-    resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
+    resp = http.get(url, timeout=30)
     msg = rt.FeedMessage()
     msg.ParseFromString(resp.content)
     return msg
@@ -445,21 +449,31 @@ def run(db_path: str | None = None, interval: float = POLL_INTERVAL_S, static_ch
     log.info("rollup: rebuilt days %s", built)
     lookup = StaticLookup(conn)
     state = PollState(tracker=Tracker.load(conn), history=History(conn))
-    last_static = 0.0
+    static_next, failures = 0.0, 0
     last = dict.fromkeys(("merged", "checkpoint", "committed", "sealed"), time.time())
     cube_next, cube_built = 0.0, bool(built)
+
+    def pause(seconds):
+        if stop_flag is not None:
+            stop_flag.wait(seconds)
+        else:
+            time.sleep(seconds)
+
     while stop_flag is None or not stop_flag.is_set():
         t0 = time.time()
-        if t0 - last_static > static_check_hours * 3600:
+        if t0 >= static_next:
             try:
                 if gtfs_static.refresh(conn):
                     lookup.clear()
-                last_static = t0
+                static_next = t0 + static_check_hours * 3600
             except Exception as exc:
                 log.warning("static GTFS refresh failed: %s", exc)
-                if last_static == 0.0 and db.get_meta(conn, "gtfs_feed_version") is None:
-                    time.sleep(interval)
+                if db.get_meta(conn, "gtfs_feed_version") is None:
+                    # nothing to poll against yet
+                    static_next = t0 + BACKOFF_MAX_S
+                    pause(BACKOFF_MAX_S)
                     continue
+                static_next = t0 + STATIC_RETRY_S
         stats = poll_once(conn, lookup, store_positions=store_positions, state=state)
         for name, every, job in (("merged", MERGE_EVERY_S, merge), ("checkpoint", CHECKPOINT_EVERY_S, checkpoint),
                                  ("committed", COMMIT_EVERY_S, commit)):
@@ -486,11 +500,12 @@ def run(db_path: str | None = None, interval: float = POLL_INTERVAL_S, static_ch
                         log.info("rollup backfill done: %s", cube.status(conn))
                     except Exception:
                         log.exception("rollup ANALYZE failed")
+        failures = failures + 1 if "error" in stats else 0
+        period = min(BACKOFF_MAX_S, interval * 2 ** (failures - 1)) if failures > 1 else interval
+        if period > interval:
+            stats["backoff_s"] = period
         log.info("poll: %s (%.1fs)", stats, time.time() - t0)
-        wait = max(1.0, interval - (time.time() - t0))
-        if stop_flag is not None:
-            stop_flag.wait(wait)
-        else:
-            time.sleep(wait)
+        pause(max(1.0, period - (time.time() - t0)))
+    http.close()
     checkpoint(conn, state)
     log.info("stopped; saved %d in-flight visits", len(state.tracker.visits))

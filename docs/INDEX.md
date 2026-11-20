@@ -43,3 +43,4 @@
 - [2026-09-23-1700-about-page](changelog/2026-09-23-1700-about-page.md) — About page: sources, method, storage, chart guide
 - [2026-10-06-0040-schema-v4-day-clustered-visits](changelog/2026-10-06-0040-schema-v4-day-clustered-visits.md) — 2.1.0, schema v4 with the deploy and rollback steps
 - [2026-11-17-1500-insights-rollup-cube](changelog/2026-11-17-1500-insights-rollup-cube.md) — 2.2.x, per-day rollup with the deploy and rollback steps
+- [2026-11-20-1350-feed-client-pacing](changelog/2026-11-20-1350-feed-client-pacing.md) — 2.2.8, one kept-alive connection, backoff on failures, named requests
