@@ -396,6 +396,18 @@ CREATE TABLE IF NOT EXISTS vehicle_state (
     delay_s      INTEGER,       -- predicted - scheduled arrival at next stop
     next_stop_id TEXT
 );
+-- Every stop prediction in the latest TripUpdates snapshot (~4,300 rows; ~11 ms to replace on
+-- tmpfs). Read by `uta track`; the history database only ever gets the final one per visit.
+CREATE TABLE IF NOT EXISTS stop_predictions (
+    trip_id       TEXT,
+    stop_sequence INTEGER,
+    stop_id       TEXT,
+    arr           INTEGER,      -- predicted arrival, epoch
+    dep           INTEGER,      -- predicted departure, epoch
+    vehicle_id    TEXT,
+    seen          INTEGER,      -- TripUpdate timestamp
+    PRIMARY KEY (trip_id, stop_sequence)
+) WITHOUT ROWID;
 -- The latest poll (same columns as polls) and the latest one without an error.
 CREATE TABLE IF NOT EXISTS last_poll (
     kind TEXT PRIMARY KEY,      -- 'last' | 'ok'

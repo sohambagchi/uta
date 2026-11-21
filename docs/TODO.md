@@ -10,6 +10,12 @@ Measurements at 12 days revised the plan: [2026-10-02-1644-migration-plan-at-12-
 - [ ] Phase 3: e2-micro merger + `serve`, rebuild-from-R2 script with a tested restore, named Cloudflare Tunnel, $1 budget alert
 - [ ] Phase 4: frontend on Cloudflare Pages (configurable API base, CORS), cache rules for finished-day endpoints
 
+Tracker ([ADR](adr/2026-11-21-1058-corridor-tracker.md)):
+
+- [ ] Deploy: `install-tracker.sh`, then the collector for `stop_predictions`; compare a day of snapshots against GPS
+- [ ] Once buckwheat serves estimates: check block-chained departures from Salt Lake Central (2, 220) against first sightings, and FrontRunner predictions against GPS station arrivals
+- [ ] Second collector posts too (buckwheat keeps the newest `feed_ts`)
+
 Other:
 
 - [ ] Confirm the first post-migration merge writes ~10 MB rather than ~195 MB (6 h cadence, so the first one lands around 08:46 on 2026-10-06; `ls -l data/uta.db-wal` across it)

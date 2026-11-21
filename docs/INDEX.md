@@ -25,6 +25,7 @@
 - [2026-09-22-1159-multi-node-hosting](adr/2026-09-22-1159-multi-node-hosting.md) — two local collectors → R2 inbox → merged copy on GCP, Pages frontend via Cloudflare Tunnel
 - [2026-10-06-0040-visits-clustered-on-day](adr/2026-10-06-0040-visits-clustered-on-day.md) — schema v4: `visits` keyed on day first, so a merge appends instead of touching every route-stop group
 - [2026-11-17-1500-insights-rollup-cube](adr/2026-11-17-1500-insights-rollup-cube.md) — per-day rollups (counts, exact delay histograms, trip hour bitmask) replace the in-memory per-day facts
+- [2026-11-21-1058-corridor-tracker](adr/2026-11-21-1058-corridor-tracker.md) — spore places trips on fixed corridors and POSTs full snapshots to buckwheat
 
 ## Changes
 
@@ -44,3 +45,4 @@
 - [2026-10-06-0040-schema-v4-day-clustered-visits](changelog/2026-10-06-0040-schema-v4-day-clustered-visits.md) — 2.1.0, schema v4 with the deploy and rollback steps
 - [2026-11-17-1500-insights-rollup-cube](changelog/2026-11-17-1500-insights-rollup-cube.md) — 2.2.x, per-day rollup with the deploy and rollback steps
 - [2026-11-20-1350-feed-client-pacing](changelog/2026-11-20-1350-feed-client-pacing.md) — 2.2.8, one kept-alive connection, backoff on failures, named requests
+- [2026-11-21-1058-corridor-tracker](changelog/2026-11-21-1058-corridor-tracker.md) — 2.3.0, `uta track`, `stop_predictions` in the live database

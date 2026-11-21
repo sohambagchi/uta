@@ -374,6 +374,11 @@ def poll_once(conn: sqlite3.Connection, lookup: StaticLookup,
     if store_positions:
         state.pending_gps += positions
     with state.live:
+        if tu_new:
+            state.live.execute("DELETE FROM stop_predictions")
+            state.live.executemany(
+                "INSERT OR REPLACE INTO stop_predictions VALUES (?,?,?,?,?,?,?)",
+                [(e[1], e[2], e[3], e[11], e[12], e[8], e[14]) for e in events])
         if veh_new:
             state.live.execute("DELETE FROM vehicle_state")
             state.live.executemany("INSERT OR REPLACE INTO vehicle_state VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", live)

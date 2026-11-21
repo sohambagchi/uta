@@ -1,4 +1,4 @@
-"""CLI entrypoint: `uta {import-gtfs,collect,serve,up,snapshot,merge}`."""
+"""CLI entrypoint: `uta {import-gtfs,collect,serve,up,snapshot,merge,track}`."""
 
 import argparse
 import logging
@@ -42,6 +42,12 @@ def main(argv=None):
 
     s = sub.add_parser("merge", help="merge staged visits and rebuild their rollup now (stop the collector first)")
     s.add_argument("--backfill", action="store_true", help="also rebuild every stale rollup day")
+
+    s = sub.add_parser("track", help="post corridor snapshots from the collector's live state")
+    s.add_argument("--config", default=os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "uta", "tracker.toml"),
+        help="corridors, endpoint and source name (default: ~/.config/uta/tracker.toml)")
+    s.add_argument("--dry-run", action="store_true", help="print each snapshot as a JSON line instead of posting")
 
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
@@ -87,6 +93,12 @@ def run(args):
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
         collector.run(args.db, interval=args.interval, store_positions=not args.no_positions, stop_flag=stop)
+    elif args.cmd == "track":
+        from . import tracker
+        stop = threading.Event()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: stop.set())
+        tracker.run(args.db, args.config, dry_run=args.dry_run, stop_flag=stop)
     elif args.cmd in ("serve", "up"):
         import uvicorn
 
