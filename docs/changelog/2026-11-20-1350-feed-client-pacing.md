@@ -17,6 +17,19 @@ Not possible: conditional or compressed downloads. The server answers `HEAD` wit
 `ETag`, `Last-Modified` or `Content-Encoding`. Realtime is ~200 KB per poll (~2 GB a day); the
 4.4 MB static zip 4 times a day is under 1% of it.
 
+## Deployed 2026-11-21 01:17 MST (2.2.8)
+
+- Gate: 3 vehicles live, ≤ 3 in the previous 5 min. Backup `data/uta.db.offsite-20261121-011558.bak.zst`,
+  534,982,722 bytes, sha256 `57a4730b9e8c269645d99f12d166973eb7819913bea1729fe08e67f06df19529`;
+  restored copy passes `quick_check`.
+- 100 in-flight visits saved and resumed; 11 s between the last old and first new poll.
+- 01:20–08:00: one connection to UTA at every 5-minute sample, a new one each hour (02:20, 03:20, …
+  07:20). Poll median 0.6 → 0.3 s, p99 3.0 → 1.6 s against Saturday 2026-11-14; polls per hour
+  the same (360). No `WARNING`/`ERROR`.
+- First merge 07:17:28 (44,500 visits, 6.6 s with the static check); rollup 62/62 days current.
+  Slowest polls: the nightly GPS seal 13.4 s (15.9 s on 2026-11-20) and one 23.9 s fetch at 06:47
+  (the old build had 1–34 polls ≥ 13 s a day).
+
 ## Deploying and rolling back
 
 Collector restart only (`deploy/install-collector.sh`), in the overnight gap like 2.2.x. Rollback:
