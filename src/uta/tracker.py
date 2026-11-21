@@ -225,6 +225,11 @@ def progress(trip: Trip, v: sqlite3.Row, preds: list, now: int, origin: int) -> 
     by_seq = {s.seq: i for i, s in enumerate(trip.stops)}
     fresh = {by_seq[p["stop_sequence"]]: p["arr"] for p in preds
              if p["stop_sequence"] in by_seq and p["arr"] is not None and p["arr"] >= now - STALE_PREDICTION_S}
+    if not preds and v["next_stop_id"] is not None and v["delay_s"] is not None:
+        # a collector without stop_predictions: vehicle_state's next stop and delay stand in for them
+        i = next((i for i, s in enumerate(trip.stops) if s.stop_id == v["next_stop_id"]), None)
+        if i is not None and origin + trip.stops[i].arr_s + v["delay_s"] >= now - STALE_PREDICTION_S:
+            fresh = {i: origin + trip.stops[i].arr_s + v["delay_s"]}
     if fresh:
         i = min(fresh)
         delay = fresh[i] - origin - trip.stops[i].arr_s
@@ -233,11 +238,6 @@ def progress(trip: Trip, v: sqlite3.Row, preds: list, now: int, origin: int) -> 
         if i == 1 and origin + trip.start_s + delay > now:
             i = 0
         return Progress(i, delay, "realtime", fresh)
-    if not preds and v["next_stop_id"] is not None and v["delay_s"] is not None:
-        # before the collector writes stop_predictions: vehicle_state's next stop and delay
-        i = next((i for i, s in enumerate(trip.stops) if s.stop_id == v["next_stop_id"]), None)
-        if i is not None and origin + trip.stops[i].arr_s + v["delay_s"] >= now - STALE_PREDICTION_S:
-            return Progress(i, v["delay_s"], "realtime", {i: origin + trip.stops[i].arr_s + v["delay_s"]})
     return gps_progress(trip, v["lat"], v["lon"], now, origin)
 
 

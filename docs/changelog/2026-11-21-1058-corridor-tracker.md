@@ -12,6 +12,9 @@
   feed behaviours now handled: a bus laying over parked past its first bay; a bus still named on
   its finished trip while it runs the next one in its block (two of ~20 corridor buses at 10:52);
   a bus laid over at a hub well away from its last bay.
+- 2.3.1: the first-stop rule also covers the vehicle_state fallback, which the tracker uses
+  until the collector writes `stop_predictions` (a 2 or 220 waiting at Salt Lake Central read as
+  `in_corridor` once TripUpdates predicted its trip).
 
 ## Deploying and rolling back
 

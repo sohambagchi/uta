@@ -134,6 +134,14 @@ def test_vehicle_state_alone_before_the_collector_writes_predictions(static, pat
     assert (t["status"], t["at_from"]["est"], t["at_to"]["basis"]) == ("approaching", at(8, 32), "extrapolated")
 
 
+def test_first_stop_rule_also_applies_to_vehicle_state_alone(static, path):
+    now = at(8, 20)     # vehicle_state names M as next stop (the first stop is never in TripUpdates)
+    lc = live_db(path, now, [("V", "T2", *POS["A"], 60, "M")])
+    lc.execute("DROP TABLE stop_predictions")
+    [t] = trips(tracker.snapshot(static, lc, now, "test"), "1-0")
+    assert (t["status"], t["stops_away"], t["at_from"]["est"]) == ("approaching", 1, at(8, 31))
+
+
 def test_block_copy_starts_when_the_previous_trip_ends(static, path):
     now = at(8, 12)     # T1 is past the 1-1 leg (B -> M), running 15 min late into A; T2 is next
     lc = live_db(path, now, [("V", "T1", 40.705, -111.9)], [("T1", 4, "A", at(8, 30))])
