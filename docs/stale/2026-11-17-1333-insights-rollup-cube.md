@@ -1,3 +1,5 @@
+> Stale since 2026-11-24. Current: [2026-11-17-1500-insights-rollup-cube](../adr/2026-11-17-1500-insights-rollup-cube.md).
+
 # Plan: per-day rollup cube for the insights aggregates
 
 **Status:** implemented in 2.2.0–2.2.6 ([ADR](../adr/2026-11-17-1500-insights-rollup-cube.md), [changelog](../changelog/2026-11-17-1500-insights-rollup-cube.md)); C4–C7 landed as one commit. Deployed to the collector 2026-11-18 01:27 MST. **Measurements taken 2026-11-17** on a consistent snapshot of

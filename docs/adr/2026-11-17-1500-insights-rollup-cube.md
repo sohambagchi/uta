@@ -1,6 +1,6 @@
 # Per-day rollup for the network and health aggregates
 
-**Status:** accepted. Plan and grain measurements: [2026-11-17-1333-insights-rollup-cube](../plan/2026-11-17-1333-insights-rollup-cube.md).
+**Status:** accepted. Plan and grain measurements: [2026-11-17-1333-insights-rollup-cube](../stale/2026-11-17-1333-insights-rollup-cube.md).
 
 **Context:** `network_summary` read every observed visit of every day in scope into Python (`DayFacts`) and appended each delay to six lists. The default scope is the whole span, which at 44 days did not finish in 10 minutes under the server's thread pool and, with uvicorn not cancelling abandoned sync work, wedged `serve` for three weeks. SQLite does each of those groupings over the whole span in 12–15 s with no memory; the cost was materialising the rows in Python, not reading them. Delays are integers with ~2,265 distinct values, so a per-day histogram gives exact quantiles.
 

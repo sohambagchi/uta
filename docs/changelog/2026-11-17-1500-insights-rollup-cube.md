@@ -1,7 +1,7 @@
 # Per-day rollup for the insights aggregates (2.2.0 – 2.2.6)
 
 Decision: [2026-11-17-1500-insights-rollup-cube](../adr/2026-11-17-1500-insights-rollup-cube.md).
-Plan: [2026-11-17-1333-insights-rollup-cube](../plan/2026-11-17-1333-insights-rollup-cube.md).
+Plan: [2026-11-17-1333-insights-rollup-cube](../stale/2026-11-17-1333-insights-rollup-cube.md).
 
 - 2.2.0 — equal-otp routes ordered by `route_id`, stations by id; scope hours clamped to 0..31.
 - 2.2.1 — `station_view` reads its own stops' visits by index; the service tally reads only day origins.

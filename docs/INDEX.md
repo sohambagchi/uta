@@ -4,10 +4,7 @@
 
 - [2026-09-21-2322-claude-design-prompt](analysis-artifacts/2026-09-21-2322-claude-design-prompt.md) — Claude Design brief: question space the data supports and the UI to design for it
 - [2026-10-02-1644-migration-plan-at-12-days](analysis-artifacts/2026-10-02-1644-migration-plan-at-12-days.md) — does the hosting plan hold at 12 days? (growth 2× the estimate; the merge writes 50× the data it stores)
-
-## Plans
-
-- [2026-11-17-1333-insights-rollup-cube](plan/2026-11-17-1333-insights-rollup-cube.md) — per-day rollup for the insights aggregates (implemented in 2.2.x)
+- [2026-11-24-0004-tracker-freshness](analysis-artifacts/2026-11-24-0004-tracker-freshness.md) — how old a vehicle position is when the tracker reads it (~19 s median, spore ≤ 2 s)
 
 ## Decisions
 
