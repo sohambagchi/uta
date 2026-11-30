@@ -32,15 +32,25 @@ For long-running collection, run the collector on its own as a systemd user serv
 from the dashboard, so development never interrupts it:
 
 ```sh
-deploy/install-collector.sh      # build a pinned copy, install + start uta-collector.service
-loginctl enable-linger $USER     # once: keep it running when logged out / after reboot
+deploy/install.sh                       # collector: pinned build, uta-collector.service, linger
+deploy/install.sh tracker serve         # also the corridor tracker and the tailnet dashboard
+deploy/install.sh --help                # --db, --seed, --tracker-config, --env-file, --host, --port
 journalctl --user -u uta-collector -f
 ```
 
-The service runs a build pinned at `~/.local/state/uta/collector`, so later `nix build`s and
-edits in the checkout don't affect it. Re-run the script to upgrade it to the current checkout.
-The dashboard is then just `serve` (from the pinned build or the dev shell) against the same
-database. See the [ADR](docs/adr/2026-09-21-2200-background-collector.md).
+Each service runs a build pinned at `~/.local/state/uta/<service>`, so later `nix build`s and
+edits in the checkout don't affect it. Re-run the script to upgrade the services named.
+`serve` binds this machine's Tailscale IPv4 unless given `--host`; all-interface addresses are
+refused. The tracker needs `.env` (`UTA_TOKEN=…`) and `~/.config/uta/tracker.toml`, both mode
+600 and kept out of git. See the [ADR](docs/adr/2026-09-21-2200-background-collector.md).
+
+**On another machine** (any Linux with nix and systemd), start from a copy of the history rather
+than an empty database:
+
+```sh
+uta snapshot /tmp/seed.db.zst                              # on the running machine, safe while collecting
+git clone … && cd uta && deploy/install.sh --seed seed.db.zst   # on the new one
+```
 
 ## Development
 
@@ -51,7 +61,8 @@ nix develop
 python -m uta import-gtfs        # one-off: download + load the static timetable (~10 s)
 python -m uta collect            # poll realtime feeds every 10 s (or use the service above)
 python -m uta serve              # API + built dashboard on :8000 (read-only, never migrates)
-python -m uta snapshot           # consistent copy of the live database into data/dev.db
+python -m uta snapshot           # consistent copy of the live database into data/dev.db (.zst: compressed)
+python -m uta --db X restore S   # create X from a snapshot; refuses an existing database
 npm --prefix web install         # once
 npm --prefix web run dev         # dashboard with hot reload on :5173, proxies /api to :8000
 npm --prefix web run build       # build into src/uta/static/ (what `serve` hosts)

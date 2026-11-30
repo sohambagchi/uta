@@ -487,6 +487,34 @@ def restore_backup(src: str, dest: str) -> None:
         shutil.copyfileobj(fh, out, 1 << 20)
 
 
+def restore(src: str, dest: str) -> None:
+    """Create the database at dest from a snapshot (plain or .zst), checking it opens.
+
+    Refuses when dest, or a WAL left next to it, already exists: a restore seeds a new
+    collector and must never replace history.
+    """
+    for p in (dest, dest + "-wal"):
+        if os.path.exists(p):
+            raise FileExistsError(p)
+    Path(dest).parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest + ".restore"
+    if src.endswith(".zst"):
+        restore_backup(src, tmp)
+    else:
+        shutil.copyfile(src, tmp)
+    try:
+        conn = sqlite3.connect(f"file:{tmp}?mode=ro", uri=True)
+        try:
+            if conn.execute("PRAGMA quick_check").fetchone()[0] != "ok" or schema_version(conn) is None:
+                raise ValueError(f"{src} is not a uta database")
+        finally:
+            conn.close()
+        os.replace(tmp, dest)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def prune_backups(path: str, keep: int = KEEP_BACKUPS) -> list[Path]:
     """Delete all but the newest `keep` pre-migration backups of the database at path."""
     p = Path(path)

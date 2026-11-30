@@ -500,6 +500,23 @@ def test_snapshot_cli(conn, tmp_path):
         main(["--db", str(src), "snapshot", str(src)])
 
 
+def test_compressed_snapshot_seeds_a_new_database(conn, tmp_path):
+    from uta.__main__ import main
+    src, seed, new = tmp_path / "t.db", tmp_path / "seed.db.zst", tmp_path / "other" / "uta.db"
+    main(["--db", str(src), "snapshot", str(seed)])
+    assert seed.exists() and not (tmp_path / "seed.db").exists()
+    main(["--db", str(new), "restore", str(seed)])
+    assert db.connect(str(new), readonly=True).execute("SELECT COUNT(*) FROM stops").fetchone()[0] == 4
+    # never over existing history, nor over a file that isn't a uta database
+    with pytest.raises(SystemExit):
+        main(["--db", str(src), "restore", str(seed)])
+    junk = tmp_path / "junk.db"
+    junk.write_bytes(b"not sqlite")
+    with pytest.raises(Exception):
+        main(["--db", str(tmp_path / "x.db"), "restore", str(junk)])
+    assert not (tmp_path / "x.db").exists() and not (tmp_path / "x.db.restore").exists()
+
+
 def test_old_backups_are_pruned(tmp_path):
     import os
     for i in range(5):

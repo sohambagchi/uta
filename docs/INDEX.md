@@ -43,3 +43,4 @@
 - [2026-11-17-1500-insights-rollup-cube](changelog/2026-11-17-1500-insights-rollup-cube.md) — 2.2.x, per-day rollup with the deploy and rollback steps
 - [2026-11-20-1350-feed-client-pacing](changelog/2026-11-20-1350-feed-client-pacing.md) — 2.2.8, one kept-alive connection, backoff on failures, named requests
 - [2026-11-21-1058-corridor-tracker](changelog/2026-11-21-1058-corridor-tracker.md) — 2.3.0, `uta track`, `stop_predictions` in the live database
+- [2026-11-30-1150-deploy-anywhere](changelog/2026-11-30-1150-deploy-anywhere.md) — 2.4.x, `deploy/install.sh` for any machine, `--seed` from a snapshot

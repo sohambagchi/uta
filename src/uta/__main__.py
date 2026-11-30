@@ -1,4 +1,4 @@
-"""CLI entrypoint: `uta {import-gtfs,collect,serve,up,snapshot,merge,track}`."""
+"""CLI entrypoint: `uta {import-gtfs,collect,serve,up,snapshot,restore,merge,track}`."""
 
 import argparse
 import logging
@@ -38,7 +38,11 @@ def main(argv=None):
                    help="migrate an older database (normally left to the collector)")
 
     s = sub.add_parser("snapshot", help="consistent copy of the database, safe while collecting")
-    s.add_argument("dest", nargs="?", default="data/dev.db", help="output path (default: data/dev.db)")
+    s.add_argument("dest", nargs="?", default="data/dev.db",
+                   help="output path (default: data/dev.db); a .zst path is written zstd-compressed")
+
+    s = sub.add_parser("restore", help="create --db from a snapshot (.db or .zst); refuses an existing database")
+    s.add_argument("src", help="snapshot file")
 
     s = sub.add_parser("merge", help="merge staged visits and rebuild their rollup now (stop the collector first)")
     s.add_argument("--backfill", action="store_true", help="also rebuild every stale rollup day")
@@ -74,8 +78,17 @@ def run(args):
         if os.path.realpath(args.dest) == os.path.realpath(args.db):
             sys.exit("snapshot destination is the database itself")
         conn = db.connect(args.db, readonly=True)
-        db.backup(conn, args.dest)
+        if args.dest.endswith(".zst"):
+            db.backup_compressed(conn, args.dest.removesuffix(".zst"))
+        else:
+            db.backup(conn, args.dest)
         print(f"{args.db} -> {args.dest}")
+    elif args.cmd == "restore":
+        try:
+            db.restore(args.src, args.db)
+        except FileExistsError as exc:
+            sys.exit(f"{exc}; not overwriting it")
+        print(f"{args.src} -> {args.db}")
     elif args.cmd == "merge":
         from .history import History
         conn = db.connect(args.db)

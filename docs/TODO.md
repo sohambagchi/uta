@@ -9,9 +9,15 @@ Measurements at 12 days revised the plan: [2026-10-02-1644-migration-plan-at-12-
 - [ ] 4 GCP e2-micro merger + `serve`, rebuild-from-R2 script with a tested restore, named Cloudflare Tunnel, $1 budget alert
 - [ ] 5 Frontend on Cloudflare Pages (configurable API base, CORS), cache rules for finished-day endpoints
 
+Office move (spore offline for several days):
+
+- [ ] 1 Second collector on buckwheat or malt, seeded from a fresh spore snapshot (`deploy/install.sh --seed`), late evening so the seed-to-first-poll gap is empty; both collect until spore goes down
+- [ ] 2 Tracker posts from one machine at a time: install it on the second machine (its own `source`) when spore goes down
+- [ ] 3 On return: compare `polls` gaps in both databases. If the second machine has none outside spore's, its database is a superset: snapshot it, `restore` on spore, keep spore's old one beside it. Otherwise merge the overlap (needs the natural-id export)
+
 Tracker ([ADR](adr/2026-11-21-1058-corridor-tracker.md)):
 
-- [ ] 1 Deploy: `install-tracker.sh`, then the collector for `stop_predictions`; compare a day of snapshots against GPS
+- [ ] 1 Deploy: tracker, then the collector for `stop_predictions`; compare a day of snapshots against GPS
 - [ ] 2 Once buckwheat serves estimates: check block-chained departures from Salt Lake Central (2, 220) against first sightings, and FrontRunner predictions against GPS station arrivals
 - [ ] 3 Second collector posts too (buckwheat keeps the newest `feed_ts`)
 
